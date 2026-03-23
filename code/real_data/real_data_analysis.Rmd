@@ -1,0 +1,466 @@
+---
+title: "real_data_analysis"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(here)
+```
+
+## Gene modules identification
+```{r CSCORE}
+library(CSCORE)
+library(Seurat)
+library(SeuratDisk)
+library(dplyr)
+library(Rcpp)
+############################# Estimate gene co-expression network by CSCORE #############################
+microglia <- LoadH5Seurat("/real_data_dir/microglia.h5Seurat")
+
+set.seed(123)  # for reproducibility
+cells_to_keep <- sample(colnames(microglia), size = 5000)  # keep 5000 cells to save compuatitional resources
+microglia_subset <- subset(microglia, cells = cells_to_keep)
+
+indID_match <- read.table("/real_data_dir/WGS_snRNAseq_sample_matching.txt")
+id_map <- setNames(indID_match$individualID, indID_match$geno_ID)
+covariates<-read.table("real_data_dir/ROSMAP_Columbia/covariates_with_hidden_batch.txt", header = T)
+rownames(covariates) <- id_map[covariates$sampleid]
+head(covariates)
+Covar<-covariates[3:10]
+
+# Find common individual IDs
+common_ids <- intersect(microglia@meta.data$individualID, rownames(Covar))
+microglia <- subset(microglia, subset = individualID %in% common_ids)
+Covar_sub <- Covar[common_ids, , drop = FALSE]
+
+# Add Geno columns to microglia@meta.data
+microglia@meta.data <- cbind(microglia@meta.data, Covar_sub[match(microglia@meta.data$individualID, rownames(Covar_sub)), , drop = FALSE])
+
+# Applying CS-CORE
+CSCORE_result <- CSCORE(microglia_subset, genes = genes_selected, covariate_names = c('PC1',"PC2", "PC3", "age_death","msex","pmi","Study","hidden_batch"))
+# Obtain CS-CORE co-expression estimates
+CSCORE_coexp <- CSCORE_result$est
+
+# Obtain BH-adjusted p values
+CSCORE_p <- CSCORE_result$p_value
+p_matrix_BH = matrix(0, length(genes_selected), length(genes_selected))
+p_matrix_BH[upper.tri(p_matrix_BH)] = p.adjust(CSCORE_p[upper.tri(CSCORE_p)], method = "BH")
+p_matrix_BH <- p_matrix_BH + t(p_matrix_BH)
+
+# Set co-expression entires with BH-adjusted p-values greater than 0.05 to 0
+CSCORE_coexp[p_matrix_BH > 0.05] <- 0
+```
+
+```{r WGCNA}
+library(WGCNA)
+############################# Identify co-expressed gene modules by WGCNA #############################
+# Compute the adjacency matrix based on the co-expression matrix
+adj = WGCNA::adjacency.fromSimilarity(abs(CSCORE_coexp), power = 1)
+# Compute the topological overlap matrix
+TOM = WGCNA::TOMsimilarity(adj)
+dissTOM = 1-TOM
+rownames(dissTOM) <- colnames(dissTOM) <- genes_selected<-rownames(CSCORE_coexp)
+# Run hierarchical clustering as in the WGCNA workflow
+hclust_dist = hclust(as.dist(dissTOM), method = "average") 
+memb = dynamicTreeCut::cutreeDynamic(dendro = hclust_dist, 
+                     distM = dissTOM, 
+                     deepSplit = 4,
+                     pamRespectsDendro = FALSE,
+                     minClusterSize = 10)
+
+names(memb) = genes_selected
+memb_tab <- table(memb)
+module_list = lapply(sort(unique(memb)), function(i_k) names(which(memb == i_k)))
+```
+
+``` {r GO_enrichment}
+library(clusterProfiler)
+############################# Prioritize AD related gene modules by GO enrichment #############################
+
+universe <- rownames(CSCORE_coexp)
+
+# Filter GO terms based on BH-adjusted p values < 0.05
+
+ego_result <- lapply(1:length(module_list), function(i){
+  enrichGO(gene = module_list[[i]],
+         OrgDb = 'org.Hs.eg.db', # human
+         keyType = "SYMBOL",
+         ont = "ALL",
+         pAdjustMethod = "BH",
+         universe = universe,
+         pvalueCutoff = 0.05)
+})
+
+```
+
+## Replication 
+```{r}
+library(dplyr)
+library(ggplot2)
+# Data path
+ROS<-here("output","real_data","real_data_rep_ROS")
+MIT<-here("output","real_data","real_data_rep_MIT")
+eQTL<-read.csv(here("data","real_data","AD_eQTL.csv"))
+
+method_names <- c('coeQTL_adj', 'coeQTL_Li', 'mem_adj')
+
+res_list <- list()
+for(mn in method_names){
+### Following is an example for memento, please change the loading file name to get GEE and Li's table
+all_results_mem <- data.frame()  # initialize result container
+#a<-c()
+#b<-c()
+for (i in 1:20) { ## Loop through all 20 eQTLs
+  # Load data
+  ROS_GEE <- read.table(paste0(ROS, "/sig_", mn, "_", eQTL[i, 3], "_", eQTL[i, 2], ".txt"), header = TRUE, fill = TRUE, stringsAsFactors = FALSE)
+#  a<-c(a, 1-mean(ROS_GEE$conv))
+  MIT_GEE <- read.table(paste0(MIT, "/sig_", mn, "_", eQTL[i, 3], "_", eQTL[i, 2], ".txt"), header = TRUE, fill = TRUE, stringsAsFactors = FALSE)
+#  b<-c(b, 1-mean(MIT_GEE$conv))
+  if(mn == 'mem_adj'){
+    # colnames setting is only needed for Memento please comment this off when running GEE/ Li
+    colnames(ROS_GEE)<-c("Gene1","Gene2","snp","corr_coef","corr_se","p_values") 
+    colnames(MIT_GEE)<-c("Gene1","Gene2","snp","corr_coef","corr_se","p_values")
+  }
+  
+  # remove results with Gene 1  == Gene 2
+  ROS_GEE<-ROS_GEE%>%filter(Gene1!=Gene2)
+  MIT_GEE<-MIT_GEE%>%filter(Gene1!=Gene2)
+  
+  # Identify common Gene2
+  common_genes <- intersect(ROS_GEE$Gene2, MIT_GEE$Gene2)
+  ROS_common <- ROS_GEE[ROS_GEE$Gene2 %in% common_genes, ]
+  MIT_common <- MIT_GEE[MIT_GEE$Gene2 %in% common_genes, ]
+
+  # Create named p-value vectors
+  ros_p <- setNames(ROS_common$p_values, ROS_common$Gene2)
+  mit_p <- setNames(MIT_common$p_values, MIT_common$Gene2)
+
+  # Subset to only common genes
+  common_gene_names <- intersect(names(ros_p), names(mit_p))
+  ros_p <- ros_p[common_gene_names]
+  mit_p <- mit_p[common_gene_names]
+  ros_p[is.na(ros_p)] <- 1
+  mit_p[is.na(mit_p)] <- 1
+  # Determine significance
+  ros_sig <- ros_p < 0.05
+  mit_sig <- mit_p < 0.05
+
+  # Count overlaps
+  n_common_gene2 <- length(common_gene_names)
+  n_ros_only <- sum(ros_sig & !mit_sig)
+  n_mit_only <- sum(!ros_sig & mit_sig)
+  n_both_sig <- sum(ros_sig & mit_sig)
+  n_neither <- sum(!ros_sig & !mit_sig)
+
+  # Jaccard Index
+  jaccard_index <- ifelse(sum(ros_sig | mit_sig) == 0, NA, n_both_sig / sum(ros_sig | mit_sig))
+
+  # Fisher's exact test
+  contingency_table <- matrix(c(n_both_sig, n_ros_only, n_mit_only, n_neither), nrow = 2)
+  fisher_p <- fisher.test(contingency_table)$p.value
+
+  # Combine results
+  result <- data.frame(
+    gene1 = eQTL[i, 2],
+    SNP = eQTL[i, 3],
+    tri_ROS = nrow(ROS_GEE),
+    tri_MIT = nrow(MIT_GEE),
+    tri_common = n_common_gene2,
+    sig_only_in_ROS = n_ros_only,
+    sig_only_in_MIT = n_mit_only,
+    sig_in_both = n_both_sig,
+    nonsig_both = n_neither,
+    jaccard_index = jaccard_index,
+    fisher_p_value = fisher_p,
+    OR = (contingency_table[1,1] * contingency_table[2,2])/(contingency_table[1,2] * contingency_table[2,1])
+  )
+
+  all_results_mem <- rbind(all_results_mem, result)
+}
+res_list[[mn]] <- all_results_mem
+}
+```
+
+```{r}
+overall_OR <- numeric(3)
+fisher_p<-numeric(3)
+for(i in 1:3){
+  contingency_table <- matrix(colSums(res_list[[i]][,c('sig_in_both', 'sig_only_in_ROS', 'sig_only_in_MIT', 'nonsig_both')]), nrow = 2)
+    fisher_p[i] <- fisher.test(contingency_table)$p.value
+  overall_OR[i] <- (contingency_table[1,1] * contingency_table[2,2])/(contingency_table[1,2] * contingency_table[2,1])
+}
+
+OR_df <- data.frame(
+  OR = overall_OR,
+  method = factor(
+    c("CORE-QTL", "Spearman", "Memento"),
+    levels = c("CORE-QTL", "Spearman", "Memento")
+  )
+)
+overall_OR
+my_colors <- c("CORE-QTL" = "#DC267F","Spearman" = "#648FFF","Memento" = "#FFB000")
+p1<-ggplot(OR_df) +
+  geom_bar(aes(x = method, y = OR, fill = method), stat = 'identity') +
+  labs(y = 'Odds ratio', x = 'Method') + 
+  scale_fill_manual(values = my_colors)+
+  geom_hline(yintercept = 1, linetype = "dashed", color = "black") +
+  theme_classic() +
+    theme(
+    text= element_text(size = 14),
+    legend.position = "none"
+  )
+p1
+```
+
+## Permutation
+```{r}
+library(dplyr)
+library(ggplot2)
+perm_1<-read.table(here("output","real_data","real_data_perm","combined_new_sig_perm_module1.txt"), header = T)
+perm_Li_1<-read.table(here("output","real_data","real_data_perm","combined_sig_perm_Li_module1.txt"), header = T)
+perm_mem_1<-read.table(here("output","real_data","real_data_perm","combined_sig_perm_mem_module1.txt"), header = T,row.names = NULL)[,-1]
+colnames(perm_mem_1)<-c("Gene1","Gene2","SNP","Beta1","SE1","p_values","Perm")
+
+perm_5<-read.table(here("output","real_data","real_data_perm","combined_new_sig_perm_module5.txt"), header = T)
+perm_Li_5<-read.table(here("output","real_data","real_data_perm","combined_sig_perm_Li_module5.txt"), header = T)
+perm_mem_5<-read.table(here("output","real_data","real_data_perm","combined_sig_perm_mem_module5.txt"), header = T,row.names = NULL)[,-1]
+colnames(perm_mem_5)<-c("Gene1","Gene2","SNP","Beta1","SE1","p_values","Perm")
+```
+
+```{r}
+compute_type1 <- function(df, alpha = 0.05) {
+
+  df2 <- df %>%
+    rowwise() %>%
+    mutate(pair = paste(sort(c(Gene1, Gene2)), collapse = "_")) %>%
+    ungroup()
+
+  df2 %>%
+    group_by(pair) %>%
+    summarise(
+      n = n(),
+      type1 = mean(p_values < alpha)
+    )
+}
+```
+
+```{r}
+res_perm_1     <- compute_type1(perm_1)
+res_perm_li_1  <- compute_type1(perm_Li_1)
+res_perm_mem_1 <- compute_type1(perm_mem_1)
+res_perm_5     <- compute_type1(perm_5)
+res_perm_li_5  <- compute_type1(perm_Li_5)
+res_perm_mem_5 <- compute_type1(perm_mem_5)
+res_perm<-rbind(res_perm_1,res_perm_5)
+res_perm_li<-rbind(res_perm_li_1, res_perm_li_5)
+res_perm_mem<-rbind(res_perm_mem_1, res_perm_mem_5)
+```
+
+```{r}
+df <- data.frame(
+  type1   = c(res_perm$type1, res_perm_li$type1, res_perm_mem$type1),
+  method  = factor(
+    rep(c("CORE-QTL", "Spearman", "Memento"),
+        times = c(length(res_perm$type1),
+                  length(res_perm_li$type1),
+                  length(res_perm_mem$type1))),
+    levels = c("CORE-QTL", "Spearman", "Memento")   
+  )
+)
+my_colors <- c("CORE-QTL" = "#DC267F","Spearman" = "#648FFF","Memento" = "#FFB000")
+p2<-ggplot(df, aes(x = method, y = type1, fill = method)) +
+  geom_boxplot(outlier.size = 0.8) +
+  geom_hline(yintercept = 0.05, linetype = "dashed", color = "black")+
+  coord_cartesian(ylim = c(0, 0.2)) +
+  scale_fill_manual(values = my_colors)+
+  theme_classic() +
+  labs(x ="Method", y = "Type I error") +
+  theme(
+    text = element_text(size = 14),
+    legend.position = "none"
+  )
+p2
+```
+
+## Case study
+```{r}
+library(dplyr)
+library(ggplot2)
+library(stringr)
+folder <- here("output", "real_data", "real_data_case")
+
+files <- list.files(
+  folder,
+  pattern = "^sig_coeQTL_scale_.*\\.txt$",
+  full.names = TRUE
+)
+
+rs <- str_extract(
+  basename(files),
+  "(?<=sig_coeQTL_scale_).*(?=\\.txt)"
+)
+
+```
+
+```{r}
+# Cauchy Combination Test
+cauchy_combination <- function(p_values) {
+  # Check p values
+  if (any(p_values <= 0 | p_values >= 1, na.rm = TRUE)) {
+    p_values[p_values == 0] <- 1e-16
+    p_values[p_values == 1] <- 1-1e-16
+  }
+  if (any(is.na(p_values))) {
+    warning("Removed", sum(is.na(p_values)), "NAs")
+    p_values <- p_values[!is.na(p_values)]
+  }
+  if (length(p_values) < 2) {
+    stop("Need at leat 2 values to test")
+  }
+  
+  k <- length(p_values)
+  t_i <- tan((1 - p_values) * pi / 2)
+  
+  T_stat <- mean(t_i)
+  
+  p_global <- 2 * (1 - pcauchy(abs(T_stat), location = 0, scale = 1/k))
+  
+  return(p_global)
+}
+```
+
+```{r}
+modules<-readRDS(here("data", "real_data","/module_5000_clean.rds"))
+# containers for results
+core_df <- data.frame()
+mem_df  <- data.frame()
+li_df   <- data.frame()
+nc_iss<-c()
+for (snp in rs) {
+
+  # read data
+  core <- read.table(
+    file.path(folder, paste0("sig_coeQTL_scale_", snp, ".txt")),
+    header = TRUE,  stringsAsFactors = FALSE
+  )
+  mem <- read.table(
+    file.path(folder, paste0("sig_coeQTL_mem_", snp, ".txt")),
+    header = TRUE,  stringsAsFactors = FALSE
+  )
+  li <- read.table(
+    file.path(folder, paste0("sig_coeQTL_Li_", snp, ".txt")),
+    header = TRUE,  stringsAsFactors = FALSE
+  )
+
+  # initialize one-row results
+  core_row <- data.frame(snp = snp)
+  mem_row  <- data.frame(snp = snp)
+  li_row   <- data.frame(snp = snp)
+
+  # loop over modules
+  for (k in 1:5) {
+
+    # core
+    dat_core <- core[core$Gene1 %in% modules[[k]], ]
+    core_row[[paste0("module_", k)]] <-
+      if (nrow(dat_core) > 0)
+        cauchy_combination(dat_core$p_values)
+      else NA_real_
+
+    # mem
+    dat_mem <- mem[mem$gene_1 %in% modules[[k]], ]
+    mem_row[[paste0("module_", k)]] <-
+      if (nrow(dat_mem) > 0)
+        cauchy_combination(dat_mem$corr_pval)
+      else NA_real_
+
+    # li
+    dat_li <- li[li$Gene1 %in% modules[[k]], ]
+    li_row[[paste0("module_", k)]] <-
+      if (nrow(dat_li) > 0)
+        cauchy_combination(dat_li$p_values)
+      else NA_real_
+  }
+
+  # bind rows
+  core_df <- rbind(core_df, core_row)
+  mem_df  <- rbind(mem_df, mem_row)
+  li_df   <- rbind(li_df, li_row)
+}
+
+# final list
+res_list <- list(
+  core = core_df,
+  mem  = mem_df,
+  li   = li_df
+)
+```
+
+```{r}
+res_long <- bind_rows(
+  res_list$core %>% mutate(Method = "CORE-QTL"),
+  res_list$mem  %>% mutate(Method = "Memento"),
+  res_list$li   %>% mutate(Method = "Spearman")
+) %>%
+  pivot_longer(
+    cols = starts_with("module_"),
+    names_to = "Module",
+    values_to = "pval"
+  ) %>%
+  mutate(
+    Module = factor(Module, levels = paste0("module_", 1:5)),
+    logp = -log10(pval)
+  )
+
+res_long$Module <- factor(
+  res_long$Module,
+  levels = paste0("module_", 1:5),
+  labels = 1:5
+)
+res_long <- res_long %>% ###reorder methods
+  mutate(
+    Method = factor(Method,
+                    levels = c("CORE-QTL", "Spearman", "Memento"))
+  )
+
+```
+
+```{r}
+m <- length(unique(res_long$snp))   # or your total test count
+alpha <- 0.05
+bonf_thresh <- alpha / m
+
+library(dplyr)
+res_sig <- res_long %>%
+  mutate(sig = pval < bonf_thresh) %>%
+  group_by(Module, Method) %>%
+  summarise(n_sig = sum(sig), .groups = "drop")
+
+library(ggplot2)
+my_colors <- c("CORE-QTL" = "#DC267F","Spearman" = "#648FFF","Memento" = "#FFB000")
+pp <- ggplot(res_sig, aes(x = Module, y = n_sig, fill = Method)) +
+  geom_bar(
+    stat = "identity",
+    position = position_dodge(width = 0.8),
+    width = 0.7
+  ) +
+  labs(
+    x = "Module",
+    y = "# of SNPs exceeding Bonferroni significance",
+    fill = "Method"
+  ) +
+  scale_fill_manual(values = my_colors)+
+  theme_classic() +
+  theme(
+    text = element_text(size = 14),
+    legend.position = "right"
+  )
+
+pp
+```
+

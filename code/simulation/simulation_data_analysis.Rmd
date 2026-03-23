@@ -1,0 +1,405 @@
+---
+title: "Simulation_data_analysis"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(here)
+```
+
+## Type I error for 5000 simulations
+```{r typeI}
+library(dplyr)
+library(ggplot2)
+mu<-c(100, 200, 400, 800, 1600, 3200)
+null_d<-here("output","simulation","sim_null_5000")
+alpha<-0.05
+z_crt <- qnorm(1 - alpha / 2)
+TypeI<-c()
+for (i in 1:6){
+# Get all files recursively
+all_files <- list.files(null_d, recursive = TRUE, full.names = TRUE)
+
+# Split into A files and B files
+CORE_files<- all_files[grepl(paste0("ind449_cell85521_mu", mu[i],"_rho0_var0_5_gene0_cov_0_5_0_5_Res.txt$"), all_files)]
+Li_files <- all_files[grepl(paste0("ind449_cell85521_mu", mu[i],"_rho0_var0_5_gene0_cov_0_5_0_5_Li.txt$"), all_files)]
+Mem_files <- all_files[grepl(paste0("ind449_cell85521_mu", mu[i],"_rho0_var0_5_gene0_cov_0_5_0_5_Mem.txt$"), all_files)]
+# Read and combine
+null <- do.call(rbind, lapply(CORE_files, function(f) {
+  read.table(f, header = TRUE)
+}))
+
+null_li <- do.call(rbind, lapply(Li_files, function(f) {
+  read.table(f, header = TRUE)
+}))
+
+null_mem <- do.call(rbind, lapply(Mem_files, function(f) {
+  read.table(f, header = TRUE)
+}))
+
+  null$p_value <- 2*(1-pnorm(abs(null$z_stat)))
+  
+  typeI_gee<- tapply(null$p_value < alpha, (seq_along(null$p_value < alpha) - 1) %/% 200, mean)
+  typeI_li<-tapply(abs(null_li$z_stat) >z_crt, (seq_along(abs(null_li$z_stat) >z_crt) - 1) %/% 200, mean)
+  typeI_mem<-tapply(null_mem$corr_pval < alpha, (seq_along(null_mem$corr_pval < alpha) - 1) %/% 200, mean)
+
+  TypeI<-c(TypeI, typeI_gee, typeI_li, typeI_mem)
+}
+data <- data.frame(
+  category = rep(c("100", "200", "400", "800","1600","3200"), each = 75),  # 20 obs per category (10 per group)
+  Method = rep(rep(c("CORE-QTL", "Spearman","Memento"), each = 25),times=6),  # Alternating group labels
+  value =TypeI  # Category D
+)
+data$Method <- factor(
+  data$Method,
+  levels = c("CORE-QTL", "Spearman", "Memento")
+)
+data$category <- factor(data$category, levels = c("100", "200", "400", "800", "1600", "3200"))
+
+# Calculate the mean and standard error (se) for each combination of category and group
+data_summary <- data %>%
+  group_by(category, Method) %>%
+  summarise(
+    mean_value = mean(value),
+    se = sd(value) / sqrt(n())  # Standard error
+  )
+
+# Create the bar plot with error bars
+my_colors <- c("CORE-QTL" = "#DC267F","Spearman" = "#648FFF","Memento" = "#FFB000")
+p<-ggplot(data_summary, aes(x = category, y = mean_value, fill = Method)) +
+  geom_bar(stat = "identity",
+           position = position_dodge(width =0.75),
+           width = 0.8) +  # Bars
+  scale_fill_manual(values = my_colors)+
+  geom_errorbar(aes(ymin = mean_value - 1.96*se, ymax = mean_value + 1.96*se), position = position_dodge(0.75), width = 0.25) +  # Error bars
+  geom_hline(yintercept = 0.05, linetype = "dashed", color = "black") +
+  labs(title = "Type I error comparison", y = "Type I error", x = "Expression Rank")+
+  theme_minimal() +
+  theme(
+    panel.background = element_rect(fill = "white", color = "white"),  # White background
+    panel.grid = element_blank(),  # Remove grid lines
+    axis.line = element_line(colour = "black"),  # Keep black frame line
+    axis.ticks = element_line(colour = "black"),  # Keep axis ticks
+    axis.title = element_text(size = 12),  # Customize axis title size if needed
+    plot.title = element_text(hjust = 0.5)  # Center the plot title
+  )
+p
+```
+## Power for 5000 simulations
+```{r power}
+library(dplyr)
+library(ggplot2)
+mu<-c(100, 200, 400, 800, 1600, 3200)
+beta_d<-here("output","simulation","sim_beta_5000")
+alpha<-0.05
+z_crt <- qnorm(1 - alpha / 2)
+TypeII<-c()
+for (i in 1:6){
+all_files <- list.files(beta_d, recursive = TRUE, full.names = TRUE)
+
+# Split into A files and B files
+CORE_files<- all_files[grepl(paste0("ind449_cell85521_mu", mu[i],"_rho0_3_var0_5_gene0_6_cov_0_5_0_5_Res.txt$"), all_files)]
+Li_files <- all_files[grepl(paste0("ind449_cell85521_mu", mu[i],"_rho0_3_var0_5_gene0_6_cov_0_5_0_5_Li.txt$"), all_files)]
+Mem_files <- all_files[grepl(paste0("ind449_cell85521_mu", mu[i],"_rho0_3_var0_5_gene0_6_cov_0_5_0_5_Mem.txt$"), all_files)]
+# Read and combine
+beta <- do.call(rbind, lapply(CORE_files, function(f) {
+  read.table(f, header = TRUE)
+}))
+
+beta_li <- do.call(rbind, lapply(Li_files, function(f) {
+  read.table(f, header = TRUE)
+}))
+
+beta_mem <- do.call(rbind, lapply(Mem_files, function(f) {
+  read.table(f, header = TRUE)
+}))
+
+
+  beta$p_value <- 2*(1-pnorm(abs(beta$z_stat)))
+  
+  typeII_gee <- tapply(abs(beta$z_stat) <= z_crt, (seq_along(abs(beta$z_stat) <= z_crt) - 1) %/% 200, mean)
+  typeII_li <- tapply(abs(beta_li$z_stat) <=z_crt, (seq_along(abs(beta_li$z_stat) <=z_crt) - 1) %/% 200, mean)
+  typeII_mem<-tapply(beta_mem$corr_pval > alpha, (seq_along(beta_mem$corr_pval > alpha) - 1) %/% 200, mean)
+  TypeII<-c(TypeII, typeII_gee, typeII_li, typeII_mem)
+}
+data <- data.frame(
+  category = rep(c("100", "200", "400", "800","1600","3200"), each = 75),  # 20 obs per category (10 per group)
+  Method = rep(rep(c("CORE-QTL", "Spearman","Memento"), each = 25),times=6),  # Alternating group labels
+  value =1-TypeII   # Category D
+)
+data$Method <- factor(
+  data$Method,
+  levels = c("CORE-QTL", "Spearman", "Memento")
+)
+data$category <- factor(data$category, levels = c("100", "200", "400", "800", "1600", "3200"))
+# Calculate the mean and standard error (se) for each combination of category and group
+data_summary <- data %>%
+  group_by(category, Method) %>%
+  summarise(
+    mean_value = mean(value),
+    se = sd(value) / sqrt(n())  # Standard error
+  )
+
+# Create the bar plot with error bars
+my_colors <- c("CORE-QTL" = "#DC267F","Spearman" = "#648FFF","Memento" = "#FFB000")
+p<-ggplot(data_summary, aes(x = category, y = mean_value, fill = Method)) +
+  geom_bar(stat = "identity", 
+           position = position_dodge(width =0.75),
+           width = 0.8) +  # Bars
+  scale_fill_manual(values = my_colors)+
+  geom_errorbar(aes(ymin = mean_value - 1.96*se, ymax = mean_value + 1.96*se), position = position_dodge(0.75), width = 0.25) +  # Error bars
+  labs(title = "Power comparison", y = "Power", x = "Expression Rank")+
+  theme_minimal() +
+  theme(
+    panel.background = element_rect(fill = "white", color = "white"),  # White background
+    panel.grid = element_blank(),  # Remove grid lines
+    axis.line = element_line(colour = "black"),  # Keep black frame line
+    axis.ticks = element_line(colour = "black"),  # Keep axis ticks
+    axis.title = element_text(size = 12),  # Customize axis title size if needed
+    plot.title = element_text(hjust = 0.5)  # Center the plot title
+  )
+p
+```
+
+## QQ plot for 5000 simulations
+```{r qqplot}
+library(dplyr)
+library(ggplot2)
+library(patchwork)
+mu<-c(100, 200, 400, 800, 1600, 3200)
+null_d<-here("output","simulation","sim_null_5000")
+plots <- list()
+for (i in 1:6){
+# Get all files recursively
+all_files <- list.files(null_d, recursive = TRUE, full.names = TRUE)
+
+# Split into A files and B files
+CORE_files<- all_files[grepl(paste0("ind449_cell85521_mu", mu[i],"_rho0_var0_5_gene0_cov_0_5_0_5_Res.txt$"), all_files)]
+Li_files <- all_files[grepl(paste0("ind449_cell85521_mu", mu[i],"_rho0_var0_5_gene0_cov_0_5_0_5_Li.txt$"), all_files)]
+Mem_files <- all_files[grepl(paste0("ind449_cell85521_mu", mu[i],"_rho0_var0_5_gene0_cov_0_5_0_5_Mem.txt$"), all_files)]
+# Read and combine
+null <- do.call(rbind, lapply(CORE_files, function(f) {
+  read.table(f, header = TRUE)
+}))
+
+li <- do.call(rbind, lapply(Li_files, function(f) {
+  read.table(f, header = TRUE)
+}))
+
+mem <- do.call(rbind, lapply(Mem_files, function(f) {
+  read.table(f, header = TRUE)
+}))
+  
+  # Convert Z-scores to p-values
+  null$p_value <- 2 * pnorm(abs(null$z_stat), lower.tail = FALSE)
+  li$p_value <- 2 * pnorm(abs(li$z_stat), lower.tail = FALSE)
+  mem$p_value <- mem$corr_pval
+  
+  # Sort observed p-values (smallest to largest) and compute -log10(p)
+  data <- data.frame(
+    p = c(sort(null$p_value),
+                 sort(li$p_value),
+                 sort(mem$p_value)),
+    Method = rep(c("CORE-QTL", "Spearman", "Memento"), each = length(null$p_value))
+  )
+data$Method <- factor(
+  data$Method,
+  levels = c("CORE-QTL", "Spearman", "Memento")
+)
+plot_data <- data %>%
+  group_by(Method) %>%
+  arrange(p, .by_group = TRUE) %>%
+  mutate(
+    rank = row_number(),
+    n = n(),
+    expected = -log10(ppoints(n())),
+    observed = -log10(p),
+    clower = -log10(qbeta((1 - 0.95) / 2, shape1 = rank, shape2 = n - rank + 1)),
+    cupper = -log10(qbeta((1 + 0.95) / 2, shape1 = rank, shape2 = n - rank + 1))
+  ) %>%
+  ungroup()
+
+  my_colors <- c("CORE-QTL" = "#DC267F","Spearman" = "#648FFF","Memento" = "#FFB000")
+  plt <- ggplot(plot_data, aes(x = expected, y = observed, color = Method)) +
+  geom_ribbon(aes(ymin = clower, ymax = cupper, fill = Method, group = Method),
+              alpha = 0.1, color = NA, fill = "grey") +
+  geom_point(alpha = 0.7, size = 1) +
+  geom_abline(intercept = 0, slope = 1, linetype = "dashed", color = "black") +
+  labs(title = paste("Rank", mu[i]),
+    x = expression("Expected -log"[10]*"(p)"),
+    y = expression("Observed -log"[10]*"(p)")
+  ) +
+  scale_color_manual(values = my_colors) +
+  scale_fill_manual(values = my_colors, guide = "none") +
+  theme_minimal() +
+  theme(
+    panel.grid = element_blank(),
+    axis.line = element_line(color = "black"),
+    axis.ticks = element_line(color = "black"),
+    axis.title = element_text(size = 12),
+    plot.title = element_text(hjust = 0.5),
+    legend.position = "none"
+  )
+  
+  plots[[i]] <- plt 
+}
+
+# Combine all plots into one figure
+final_plot <- wrap_plots(plots) 
+
+# Display the final combined plot
+print(final_plot)
+```
+
+# Summary for power under different effect size
+```{r}
+library(dplyr)
+library(ggplot2)
+# Simulation parameters
+mu <- c(100, 200, 400, 800, 1600, 3200)
+alpha <- 0.05
+z_crt <- qnorm(1 - alpha / 2)
+
+# Define your simulation datasets and corresponding filename patterns
+simulations <- list(
+  sim_beta_5000  = "rho0_3_var0_5_gene0_6",
+  sim_beta3_5000 = "rho0_3_var0_5_gene1",
+  sim_beta5_5000 = "rho0_5_var0_5_gene1"  # Corrected last dataset name
+)
+
+# Initialize a list to store results
+all_results <- list()
+
+for (sim_name in names(simulations)) {
+  
+  sim_folder <- here("output", "simulation", sim_name)
+  file_pattern <- simulations[[sim_name]]
+  
+  TypeII <- c()
+  
+  for (i in seq_along(mu)) {
+    
+    # List all files
+    all_files <- list.files(sim_folder, recursive = TRUE, full.names = TRUE)
+    
+    # Filter by CORE-QTL, Li, Mem files
+    CORE_files <- all_files[grepl(paste0("ind449_cell85521_mu", mu[i], "_", file_pattern, "_cov_0_5_0_5_Res.txt$"), all_files)]
+    Li_files   <- all_files[grepl(paste0("ind449_cell85521_mu", mu[i], "_", file_pattern, "_cov_0_5_0_5_Li.txt$"), all_files)]
+    Mem_files  <- all_files[grepl(paste0("ind449_cell85521_mu", mu[i], "_", file_pattern, "_cov_0_5_0_5_Mem.txt$"), all_files)]
+    
+    # Read and combine
+    beta     <- do.call(rbind, lapply(CORE_files, function(f) read.table(f, header = TRUE)))
+    beta_li  <- do.call(rbind, lapply(Li_files, function(f) read.table(f, header = TRUE)))
+    beta_mem <- do.call(rbind, lapply(Mem_files, function(f) read.table(f, header = TRUE)))
+    
+    # Calculate p-values for CORE-QTL
+    beta$p_value <- 2 * (1 - pnorm(abs(beta$z_stat)))
+    
+    # Compute Type II error rates (per 200 observations)
+    typeII_gee <- tapply(abs(beta$z_stat) <= z_crt, (seq_along(beta$z_stat)-1) %/% 200, mean)
+    typeII_li  <- tapply(abs(beta_li$z_stat) <= z_crt, (seq_along(beta_li$z_stat)-1) %/% 200, mean)
+    typeII_mem <- tapply(beta_mem$corr_pval > alpha, (seq_along(beta_mem$corr_pval)-1) %/% 200, mean)
+    
+    # Combine
+    TypeII <- c(TypeII, typeII_gee, typeII_li, typeII_mem)
+  }
+  
+  # Build data frame for this simulation
+  data <- data.frame(
+    category = rep(as.character(mu), each = 75),
+    Method   = rep(rep(c("CORE-QTL", "Spearman", "Memento"), each = 25), times = length(mu)),
+    value    = 1 - TypeII
+  )
+  
+  data$Method <- factor(data$Method, levels = c("CORE-QTL", "Spearman", "Memento"))
+  data$category <- factor(data$category, levels = as.character(mu))
+  
+  # Compute summary
+  data_summary <- data %>%
+    group_by(category, Method) %>%
+    summarise(
+      mean_value = mean(value),
+      sd_value   = sd(value),
+      .groups = "drop"
+    )
+  
+  # Store in list
+  all_results[[sim_name]] <- data_summary
+}
+
+# Combine all summaries into one table (optional)
+summary_table <- bind_rows(
+  lapply(names(all_results), function(n) {
+    cbind(Simulation = n, all_results[[n]])
+  })
+)
+
+summary_table
+```
+
+# Computational time
+```{r time}
+library(dplyr)
+library(ggplot2)
+mu<-c(100, 200, 400, 800, 1600, 3200)
+beta_d<-here("output","simulation","time","beta/")
+null_d<-here("output","simulation","time","null/")
+# Initialize an empty list
+time_data <- list()
+
+for (i in 1:6){
+  beta<-read.table(paste0(beta_d, "ind449_cell85521_mu", mu[i],"_rho0_3_var0_5_gene0_6_cov_0_5_0_5_time.txt"), header = T)
+  null<-read.table(paste0(null_d, "ind449_cell85521_mu", mu[i],"_rho0_var0_5_gene0_cov_0_5_0_5_time.txt"), header = T)
+  beta_li<-read.table(paste0(beta_d, "ind449_cell85521_mu", mu[i],"_rho0_3_var0_5_gene0_6_cov_0_5_0_5_Li.txt"), header = T)
+  null_li<-read.table(paste0(null_d, "ind449_cell85521_mu", mu[i],"_rho0_var0_5_gene0_cov_0_5_0_5_Li.txt"), header = T)
+  beta_mem<-read.table(paste0(beta_d, "ind449_cell85521_mu",mu[i],"_rho0_3_var0_5_gene0_6_cov_0_5_0_5_Mem.txt"), header = T)
+  null_mem<-read.table(paste0(null_d, "ind449_cell85521_mu", mu[i],"_rho0_var0_5_gene0_cov_0_5_0_5_Mem.txt"), header = T)
+   # Combine into one dataframe for this mu
+  df_tmp <- bind_rows(
+    data.frame(Method = "CORE-QTL", mu = mu[i], time = c(beta$time, null$time)),
+    data.frame(Method = "Spearman", mu = mu[i], time = c(beta_li$time, null_li$time)),
+    data.frame(Method = "Memento", mu = mu[i], time = c(beta_mem$time, beta_mem$time))
+  )
+
+  time_data[[i]] <- df_tmp
+}
+# Combine all datasets
+time_df <- bind_rows(time_data)
+time_df$Method <- factor(
+  time_df$Method,
+  levels = c("CORE-QTL", "Spearman", "Memento")
+)
+# Factor for ordered mu
+time_df$mu <- factor(time_df$mu, levels = mu)
+time_df$time_log<-log1p(time_df$time)
+# Plot
+my_colors <- c("CORE-QTL" = "#DC267F","Spearman" = "#648FFF","Memento" = "#FFB000")
+p <- ggplot(time_df, aes(x = mu, y = time_log, color = Method)) +
+  geom_boxplot(
+    fill = "white",
+    outlier.size = 0.5,
+    linewidth = 0.6
+  ) +
+  scale_color_manual(values = my_colors)+
+  labs(
+    x = "Expression Rank",
+    y = "Computation Time, log(1 + seconds)",
+    color = "Method"
+  ) +
+  theme_bw(base_size = 14) +
+  theme(
+    legend.position = "right",
+    panel.grid.minor = element_blank()
+  )+
+  geom_hline(yintercept = log1p(1), 
+           linetype = "dashed") 
+
+p
+```
+
+
