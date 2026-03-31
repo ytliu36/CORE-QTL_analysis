@@ -27,13 +27,15 @@ file_path = args.input
 base = int(args.base)
 
 # Load eQTL table and extract the current entry
-eQTL = pd.read_csv('/data/real_data/AD_eQTL.csv', index_col=False)
+## This data include the 20 significant microglia-specific eQTL of Fujita et al. 2024.
+eQTL = pd.read_csv('/real_data_dir/AD_eQTL.csv', index_col=False)
 chr37 = eQTL.iloc[base]['chr37']
 pos37 = eQTL.iloc[base]['pos37']
 gene1 = eQTL.iloc[base]['gene_symbol']
 snp = eQTL.iloc[base]['snps']
 
 # Load PLINK files
+## This data is a ROSMAP WGS for Fujita et al. 2024, and has been cleaned.
 bim, fam, bed = read_plink(f"/real_data_dir/WGS/plink_files/{chr37}")
 
 # Locate SNP by position
@@ -53,6 +55,7 @@ snp_df = pd.DataFrame({
 })
 
 # Match genotype IDs to RNA-seq sample IDs
+## This data is a ROSMAP individual ID matching between WGS and scRNA-seq for Fujita et al. 2024, and has been cleaned.
 match_df = pd.read_csv(
     "/real_data_dir/WGS_snRNAseq_sample_matching.txt",
     sep=" "
@@ -67,6 +70,7 @@ snp_df['individualID'] = snp_df['sample_id'].map(
 snp_df.dropna(subset=['individualID'], inplace=True)
 
 # covariates
+## This data is a ROSMAP covariates for Fujita et al. 2024, and has been cleaned.
 covariates = pd.read_csv(
     "/real_data_dir/ROSMAP_Columbia/covariates_with_hidden_batch.txt",
     sep="\t",   # read.table() default
@@ -87,6 +91,7 @@ snp_df = snp_df.merge(
 print(snp_df.head())
 
 # Load scRNA-seq data
+## This data is a ROSMAP scRNA-seq for Fujita et al. 2024, and has been clean to contain only Microglia cells.
 microglia = sc.read('/real_data_dir/microglia_with_counts.h5ad')
 obs_with_index = microglia.obs.copy()
 obs_with_index['cell_id'] = obs_with_index.index
@@ -121,7 +126,7 @@ cov_df = pd.concat(
 )
 
 # Load gene pairs
-input_file = os.path.join(file_path, f"sig_triple_{snp}_{gene1}.txt")
+input_file = os.path.join("/data/real_data/triplets_for_replication/MIT/", f"sig_triple_{snp}_{gene1}.txt")
 df = pd.read_csv(input_file, sep=' ')
 gene_pairs = list(df[['Gene1', 'Gene2']].itertuples(index=False, name=None))
 

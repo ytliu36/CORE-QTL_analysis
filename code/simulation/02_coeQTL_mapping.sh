@@ -15,9 +15,9 @@ conda activate coeQTL_combined
 
 # Set directories
 simulation_dir="/simulation_dir/"
-r_core_script="/your_code_directory/02_coeQTL_CORE.R"
-r_spear_script="/your_code_directory/02_coeQTL_Spear.R"
-py_mem_script="/your_code_directory/02_coeQTL_Mem.py"
+r_core_script="02_coeQTL_CORE.R"
+r_spear_script="02_coeQTL_Spear.R"
+py_mem_script="02_coeQTL_Mem.py"
 
 # Get all unique base names (without _Exp.txt part)
 base_names=($(ls "${simulation_dir}" | sed -n 's/_Exp.txt//p' | sort | uniq))

@@ -19,8 +19,10 @@ print(opt)
 
 source(here("code","source","Spearman_Li.R"))
 
+## This data is a ROSMAP scRNA-seq for Fujita et al. 2024, and has been clean to contain only Microglia cells.
 microglia <- readRDS("/real_data_dir/microglia_ROSMAP_sct.rds")
-eQTL<-read.csv(here("data","real_data","AD_eQTL.csv"), header = T)[opt$npara,]
+## This data include the 20 significant microglia-specific eQTL of Fujita et al. 2024.
+eQTL<-read.csv("real_data_dir/AD_eQTL.csv", header = T)[opt$npara,]
 
 start<-proc.time()
 snp<-eQTL$snps
@@ -28,7 +30,7 @@ snp<-eQTL$snps
 chr<-eQTL$chr37
 pos<-eQTL$pos37
 gene1<-eQTL$gene_symbol
-triple<-read.table(paste0(opt$input,"sig_triple_",snp,"_",gene1,".txt"), header = T, row.names = NULL)
+triple<-read.table(paste0(here("data","real_data","triplets_for_repilcation","ROS/"),"sig_triple_",snp,"_",gene1,".txt"), header = T, row.names = NULL)
 gene2<-triple$Gene2
 # Data Preparation
 counts <- GetAssayData(microglia, assay = "SCT", layer = "data")
@@ -41,6 +43,7 @@ barcode_df <- data.frame(
 # Reorder rows by individual_id
 barcode_df <- barcode_df %>% arrange(ind_ID)
 Bar<-barcode_df[barcode_df$ind_ID != 'NA',]
+## This data is a ROSMAP WGS for Fujita et al. 2024, and has been cleaned.
 genos = read_plink(paste0("/real_data_dir/WGS/plink_files/",chr),impute="avg")
 snp_idx <- which(genos$bim$V1 == as.numeric(gsub("chr", "", chr))
                  & genos$bim$V4 == pos)
@@ -54,6 +57,7 @@ Geno <- data.frame(
 )
 rownames(Geno)<- genos$fam$V2
 
+## This data is a ROSMAP individual ID matching between WGS and scRNA-seq for Fujita et al. 2024, and has been cleaned.
 indID_match <- read.table("/real_data_dir/WGS_snRNAseq_sample_matching.txt")
 id_map <- setNames(indID_match$individualID, indID_match$geno_ID)
 rownames(Geno) <- id_map[rownames(Geno)]

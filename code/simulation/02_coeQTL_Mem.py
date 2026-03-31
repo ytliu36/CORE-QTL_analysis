@@ -36,11 +36,13 @@ print(sim_path)
 print(base_name)
 
 # Read the raw counts matrix (cells as rows, genes as columns)
+## This count matrix is generated from Microglia cells from ROSMAP (Fujita et al. (2024))
+## and is avaible on available on Synapse,
 count_path = "/real_data_dir/ROSMAP_Microglia/ROSMAP_Microglia_count.mtx"
 counts = mmread(count_path).tocsr()
 
 # Read barcodes metadata
-bar_path = "/real_data_dir/ROSMAP_Microglia/Barcodes.txt"
+bar_path = "/data/simulation/Barcodes.txt"
 barcodes = pd.read_csv(bar_path,  sep=" ", index_col=1)
 
 geno_path = sim_path + base_name+ "_Geno.txt"

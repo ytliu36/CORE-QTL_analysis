@@ -35,6 +35,7 @@ snp = eQTL.iloc[base]['refsnp_id']
 print(snp)
 
 # Load PLINK files
+## This data is a ROSMAP WGS for Fujita et al. 2024, and has been cleaned.
 bim, fam, bed = read_plink(f"/real_data_dir/WGS/plink_files/chr{chr37}")
 
 # Locate SNP by position
@@ -54,6 +55,7 @@ snp_df = pd.DataFrame({
 })
 
 # Match genotype IDs to RNA-seq sample IDs
+## This data is a ROSMAP individual ID matching between WGS and scRNA-seq for Fujita et al. 2024, and has been cleaned.
 match_df = pd.read_csv(
     "/real_data_dir/WGS_snRNAseq_sample_matching.txt",
     sep=" "
@@ -67,6 +69,7 @@ snp_df['individualID'] = snp_df['sample_id'].map(
 # Drop missing mappings
 snp_df.dropna(subset=['individualID'], inplace=True)
 # covariates
+## This data is a ROSMAP covariates for Fujita et al. 2024, and has been cleaned.
 covariates = pd.read_csv(
     "/real_data_dir/ROSMAP_Columbia/covariates_with_hidden_batch.txt",
     sep="\t",   # read.table() default
@@ -87,6 +90,7 @@ snp_df = snp_df.merge(
 print(snp_df.head())
 
 # Load scRNA-seq data
+## This data is a ROSMAP scRNA-seq for Fujita et al. 2024, and has been clean to contain only Microglia cells.
 microglia = sc.read('/real_data_dir/microglia_with_counts.h5ad')
 obs_with_index = microglia.obs.copy()
 obs_with_index['cell_id'] = obs_with_index.index

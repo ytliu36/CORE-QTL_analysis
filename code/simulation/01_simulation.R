@@ -31,7 +31,7 @@ if (2*opt$prop_gene*opt$rho>1) {
 # Data Simulation Setting
 set.seed(42)
 n_sim = 1
-bar<-read.table("/real_data_dir/ROSMAP_Microglia/Barcodes.txt", header = TRUE)
+bar<-read.table(here("data","simulation","Barcodes.txt"), header = TRUE)
 n_sub = length(unique(bar$ind_ID))
 n_cell=nrow(bar)
 
@@ -48,7 +48,7 @@ n_cell_ind = table(bar$ind_ID)
 print(n_cell==sum(n_cell_ind))
 
 ## Simulate s_ics with truncated normal(takes time 28.758)
-s_ic.mat<-read.table("/real_data_dir/ROSMAP_Microglia/Seq_depth.txt", row.names = 1)
+s_ic.mat<-read.table(here("data","simulation","Seq_depth.txt"), row.names = 1)
 # Ensure row names of s_ic.mat match cell_ID in reordered bar
 s_ic.mat<- s_ic.mat[match(bar$cell_ID, rownames(s_ic.mat)), , drop = FALSE]
 print(nrow(s_ic.mat)==n_cell)

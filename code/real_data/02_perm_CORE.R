@@ -24,6 +24,7 @@ print(opt)
 source(here("code","source","CORE_QTL.R"))
 #sourceCpp(here("code","source","CORE_QTL_helper.cpp")) # use this if use CORE_QTL_wls_cpp()
 
+## This data is a ROSMAP scRNA-seq for Fujita et al. 2024, and has been clean to contain only Microglia cells.
 microglia <- readRDS("/real_data_dir/microglia_ROSMAP_slim.rds")
 eQTL<-read.csv(here("data","real_data","AD_eQTL_37.csv"), header = T)[37,]
 genes<-readRDS(here("data","real_data","module_5000_clean.rds"))[[opt$nmod]]
@@ -47,6 +48,7 @@ barcode_df <- data.frame(
 # Reorder rows by individual_id
 barcode_df <- barcode_df %>% arrange(ind_ID)
 Bar<-barcode_df[barcode_df$ind_ID != 'NA',]
+## This data is a ROSMAP WGS for Fujita et al. 2024, and has been cleaned.
 genos = read_plink(paste0("/real_data_dir/WGS/plink_files/chr",chr),impute="avg")
 snp_idx <- which(genos$bim$V1 == chr
                  & genos$bim$V4 == pos)
@@ -59,7 +61,7 @@ Geno <- data.frame(
   SNP = genotype_values
 )
 rownames(Geno)<- genos$fam$V2
-
+## This data is a ROSMAP individual ID matching between WGS and scRNA-seq for Fujita et al. 2024, and has been cleaned.
 indID_match <- read.table("/real_data_dir/WGS_snRNAseq_sample_matching.txt")
 id_map <- setNames(indID_match$individualID, indID_match$geno_ID)
 rownames(Geno) <- id_map[rownames(Geno)]

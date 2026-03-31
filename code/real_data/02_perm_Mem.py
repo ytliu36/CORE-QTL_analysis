@@ -26,6 +26,7 @@ args = parser.parse_args()
 file_path = args.input
 base = int(args.base)
 
+## This is the permutaed genome,saved in 02_perm_Spear.R
 fname = f"{file_path}/Perm_geno_{base+1}.txt"
 df = pd.read_csv(fname, sep="\s+", index_col=0)
 
@@ -36,6 +37,7 @@ snp_df = pd.DataFrame({
 
 
 # Load scRNA-seq data
+## This data is a ROSMAP scRNA-seq for Fujita et al. 2024, and has been clean to contain only Microglia cells.
 microglia = sc.read('/real_data_dir/microglia_with_counts.h5ad')
 obs_with_index = microglia.obs.copy()
 obs_with_index['cell_id'] = obs_with_index.index

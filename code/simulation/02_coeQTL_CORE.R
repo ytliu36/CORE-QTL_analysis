@@ -24,7 +24,7 @@ if (is.null(opt$base) || is.null(opt$out) || is.null(opt$input)) {
 # Simulated Data Loading
 X<-read.table(paste0(opt$input, opt$base , "_Exp.txt"), header = T, row.names = 1)
 # X as the sc count matrix is inputted as n_genes*n_cells
-Bar<-read.table("/real_data_dir/ROSMAP_Microglia/Barcodes.txt", header = T)
+Bar<-read.table(here("data","simulation","Barcodes.txt"), header = T)
 # barcode as the ind vs cell matrix is inputted as ind_ID:cell_ID
 Geno<-read.table(paste0(opt$input, opt$base , "_Geno.txt"), header = T, row.names = 1)
 # geno as the genotype matrix is inputted as n_ind*n_SNPs HERE I only have 1
