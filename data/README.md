@@ -3,7 +3,7 @@ Data
 
 ## Brief introduction of `simulation` folder
 
-I provide the `Barcodes.txt` and `Seq_depth.txt` files used for simulationin `code/simulation/01_simulation`, 
+I provide the `Barcodes.txt` and `Seq_depth.txt` files used for simulation in `code/simulation/01_simulation`, 
 along with a `example_simulation` to illustrate results given the large number of simulations. 
 
 To generating all simulated data, please refer to the code in `code/simulation/01_simulation`.
