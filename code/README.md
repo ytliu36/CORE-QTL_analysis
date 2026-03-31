@@ -28,3 +28,7 @@ This folder provides code for CORE-QTL and comparing method Spearman and Memento
 `03_case_study` are code for case study for co-eQTL mapping with in 5 microglia-specific AD-related gene modules
 
 `real_data_analysis.Rmd` provide code for gene modules identification and real data output visualization.
+
+## Brief introduction of `environment` folder
+
+`coeQTL_combined.yml` provide the conda environment infomation for the project.
