@@ -17,7 +17,7 @@ library(here)
 library(dplyr)
 library(ggplot2)
 mu<-c(100, 200, 400, 800, 1600, 3200)
-null_d<-here("output","simulation","sim_null_5000")
+null_d<-here("output","simulation","simros_null")
 alpha<-0.05
 z_crt <- qnorm(1 - alpha / 2)
 TypeI<-c()
@@ -95,7 +95,7 @@ p
 library(dplyr)
 library(ggplot2)
 mu<-c(100, 200, 400, 800, 1600, 3200)
-beta_d<-here("output","simulation","sim_beta_5000")
+beta_d<-here("output","simulation","simros_beta")
 alpha<-0.05
 z_crt <- qnorm(1 - alpha / 2)
 TypeII<-c()
@@ -172,7 +172,7 @@ library(dplyr)
 library(ggplot2)
 library(patchwork)
 mu<-c(100, 200, 400, 800, 1600, 3200)
-null_d<-here("output","simulation","sim_null_5000")
+null_d<-here("output","simulation","simros_null")
 plots <- list()
 for (i in 1:6){
 # Get all files recursively
@@ -267,9 +267,9 @@ z_crt <- qnorm(1 - alpha / 2)
 
 # Define your simulation datasets and corresponding filename patterns
 simulations <- list(
-  sim_beta_5000  = "rho0_3_var0_5_gene0_6",
-  sim_beta3_5000 = "rho0_3_var0_5_gene1",
-  sim_beta5_5000 = "rho0_5_var0_5_gene1"  # Corrected last dataset name
+  simros_beta = "rho0_3_var0_5_gene0_6",
+  simros_beta3 = "rho0_3_var0_5_gene1",
+  simros_beta5 = "rho0_5_var0_5_gene1"  # Corrected last dataset name
 )
 
 # Initialize a list to store results
@@ -324,7 +324,7 @@ for (sim_name in names(simulations)) {
     group_by(category, Method) %>%
     summarise(
       mean_value = mean(value),
-      sd_value   = sd(value),
+      se_value   =sd(value) / sqrt(n()) ,
       .groups = "drop"
     )
   

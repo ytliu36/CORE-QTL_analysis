@@ -22,10 +22,6 @@ library(Rcpp)
 ############################# Estimate gene co-expression network by CSCORE #############################
 microglia <- LoadH5Seurat("/real_data_dir/microglia.h5Seurat")
 
-set.seed(123)  # for reproducibility
-cells_to_keep <- sample(colnames(microglia), size = 5000)  # keep 5000 cells to save compuatitional resources
-microglia_subset <- subset(microglia, cells = cells_to_keep)
-
 indID_match <- read.table("/real_data_dir/WGS_snRNAseq_sample_matching.txt")
 id_map <- setNames(indID_match$individualID, indID_match$geno_ID)
 covariates<-read.table("real_data_dir/ROSMAP_Columbia/covariates_with_hidden_batch.txt", header = T)
@@ -40,6 +36,13 @@ Covar_sub <- Covar[common_ids, , drop = FALSE]
 
 # Add Geno columns to microglia@meta.data
 microglia@meta.data <- cbind(microglia@meta.data, Covar_sub[match(microglia@meta.data$individualID, rownames(Covar_sub)), , drop = FALSE])
+
+set.seed(123)  # for reproducibility
+cells_to_keep <- sample(colnames(microglia), size = 5000)  # keep 5000 cells to save compuatitional resources
+microglia_subset <- subset(microglia, cells = cells_to_keep)
+
+mean_exp = rowMeans(microglia@assays$RNA@counts/microglia$nCount_RNA)
+genes_selected = names(sort.int(mean_exp, decreasing = T))[1:5000]
 
 # Applying CS-CORE
 CSCORE_result <- CSCORE(microglia_subset, genes = genes_selected, covariate_names = c('PC1',"PC2", "PC3", "age_death","msex","pmi","Study","hidden_batch"))
@@ -105,6 +108,7 @@ library(ggplot2)
 # Data path
 ROS<-here("output","real_data","real_data_rep_ROS")
 MIT<-here("output","real_data","real_data_rep_MIT")
+## This one is the data overlap of microglia-specifc eQTL and AD GWAS variants
 eQTL<-read.csv(here("data","real_data","AD_eQTL.csv"))
 
 method_names <- c('coeQTL_adj', 'coeQTL_Li', 'mem_adj')
@@ -118,11 +122,8 @@ all_results_mem <- data.frame()  # initialize result container
 for (i in 1:20) { ## Loop through all 20 eQTLs
   # Load data
   ROS_GEE <- read.table(paste0(ROS, "/sig_", mn, "_", eQTL[i, 3], "_", eQTL[i, 2], ".txt"), header = TRUE, fill = TRUE, stringsAsFactors = FALSE)
-#  a<-c(a, 1-mean(ROS_GEE$conv))
   MIT_GEE <- read.table(paste0(MIT, "/sig_", mn, "_", eQTL[i, 3], "_", eQTL[i, 2], ".txt"), header = TRUE, fill = TRUE, stringsAsFactors = FALSE)
-#  b<-c(b, 1-mean(MIT_GEE$conv))
   if(mn == 'mem_adj'){
-    # colnames setting is only needed for Memento please comment this off when running GEE/ Li
     colnames(ROS_GEE)<-c("Gene1","Gene2","snp","corr_coef","corr_se","p_values") 
     colnames(MIT_GEE)<-c("Gene1","Gene2","snp","corr_coef","corr_se","p_values")
   }
