@@ -288,7 +288,8 @@ p2<-ggplot(df, aes(x = method, y = type1, fill = method)) +
 p2
 ```
 
-## Case study
+# Case study
+## Data-driven micorglia specific analysis
 ```{r}
 library(dplyr)
 library(ggplot2)
@@ -463,5 +464,971 @@ pp <- ggplot(res_sig, aes(x = Module, y = n_sig, fill = Method)) +
   )
 
 pp
+```
+
+## Reactome pathway analysis
+```{r}
+pathways<-read.csv(here("data/real_data/AJHG_2019_pathways.csv"))
+head(pathways)
+reactome_res<-read.csv(here("output/real_data/cauchy_combined_by_snp_pathway.csv"))
+head(reactome_res)
+```
+```{r}
+library(dplyr)
+
+pathway_info <- pathways %>%
+  filter(Database == "PC") %>%
+  transmute(
+    pathway_id = trimws(as.character(ID)),
+    pathway_name = `Pathway.description`,
+    Database,
+    PC_Source,
+    pathway_gene_count = `Number.of.coding.genes`,
+    pathway_entrez_ids = gene_names
+  )
+
+# Prevent duplicated annotations from multiplying result rows
+stopifnot(!anyDuplicated(pathway_info$pathway_id))
+
+coeQTL_annotated <- reactome_res %>%
+  mutate(pathway_id = trimws(as.character(pathway_id))) %>%
+  left_join(pathway_info, by = "pathway_id") %>%
+  relocate(pathway_name, PC_Source, pathway_gene_count,
+           .after = pathway_id)
+
+# Check for pathway IDs without matching annotations
+coeQTL_annotated %>%
+  filter(is.na(pathway_name)) %>%
+  distinct(pathway_id)
+
+
+head(coeQTL_annotated)
+
+```
+
+```{r}
+library(ggplot2)
+library(dplyr)
+library(patchwork)
+
+# ============================================================
+# Prepare association results
+# ============================================================
+
+dat <- as.data.frame(coeQTL_annotated)
+
+dat$SNP <- trimws(as.character(dat$SNP))
+dat$pathway_id <- trimws(as.character(dat$pathway_id))
+
+# Keep valid Reactome associations
+keep <- (
+  dat$Database %in% "PC" &
+    dat$PC_Source %in% "reactome" &
+    !is.na(dat$SNP) &
+    nzchar(dat$SNP) &
+    !is.na(dat$pathway_id) &
+    nzchar(dat$pathway_id) &
+    is.finite(dat$cauchy_p) &
+    dat$cauchy_p >= 0 &
+    dat$cauchy_p <= 1
+)
+
+if ("status" %in% names(dat)) {
+  keep <- keep & dat$status %in% "ok"
+}
+
+dat <- dat[keep, , drop = FALSE]
+
+# Check duplicated SNP-pathway associations
+if (anyDuplicated(dat[c("SNP", "pathway_id")])) {
+  stop("Duplicate SNP-pathway associations found.")
+}
+
+# Calculate BH adjustment across all valid associations
+# only if it is not already available
+if (!"BH_adjusted_p" %in% names(dat)) {
+  dat$BH_adjusted_p <- p.adjust(
+    dat$cauchy_p,
+    method = "BH"
+  )
+}
+
+stopifnot(
+  nrow(dat) > 0,
+  all(is.finite(dat$BH_adjusted_p)),
+  all(dat$BH_adjusted_p >= 0 & dat$BH_adjusted_p <= 1)
+)
+
+# Check the data dimensions
+cat("Number of SNPs:", length(unique(dat$SNP)), "\n")
+cat("Number of pathways:", length(unique(dat$pathway_id)), "\n")
+cat("Number of tests:", nrow(dat), "\n")
+
+cat("BH < 1e-5:", sum(dat$BH_adjusted_p < 1e-5), "\n")
+cat("BH < 0.01:", sum(dat$BH_adjusted_p < 0.01), "\n")
+cat("BH < 0.05:", sum(dat$BH_adjusted_p < 0.05), "\n")
+```
+
+### Histogram of cauchy p-values
+```{r}
+# ============================================================
+# Figure (a): Histogram
+# ============================================================
+
+p_hist <- ggplot(dat, aes(x = cauchy_p)) +
+  geom_histogram(
+    breaks = seq(0, 1, by = 0.05),
+    fill = "#648FFF",
+    color = "white",
+    linewidth = 0.3,
+    na.rm = TRUE
+  ) +
+  scale_x_continuous(
+    breaks = seq(0, 1, by = 0.2),
+    expand = expansion(mult = c(0.01, 0.01))
+  ) +
+  scale_y_continuous(
+    expand = expansion(mult = c(0, 0.05))
+  ) +
+  labs(
+    x = "Cauchy combined p-value",
+    y = "Number of SNP–pathway tests"
+  ) +
+  theme_classic(base_size = 14) +
+  theme(
+    axis.text = element_text(color = "black"),
+    axis.title = element_text(color = "black"),
+    plot.margin = margin(4, 5, 4, 4)
+  )
+
+print(p_hist)
+```
+### Summary of significant modules for each SNPs
+```{r}
+# ============================================================
+# Figure (b): Significant modules per SNP
+# ============================================================
+
+# Retain significant associations
+sig_data <- dat[
+  dat$BH_adjusted_p < 0.05,
+  ,
+  drop = FALSE
+]
+
+if (nrow(sig_data) == 0L) {
+  stop("No significant SNP-pathway associations.")
+}
+
+# Define mutually exclusive significance groups
+group_levels <- c("strong", "moderate", "nominal")
+
+sig_data$significance_group <- cut(
+  sig_data$BH_adjusted_p,
+  breaks = c(-Inf, 1e-5, 0.01, 0.05),
+  labels = group_levels,
+  right = FALSE
+)
+
+# Only retain SNPs with significant modules
+significant_snps <- unique(sig_data$SNP)
+
+count_table <- table(
+  SNP = factor(
+    sig_data$SNP,
+    levels = significant_snps
+  ),
+  significance_group = factor(
+    sig_data$significance_group,
+    levels = group_levels
+  )
+)
+
+# Order SNPs by total number of significant modules
+total_counts <- rowSums(count_table)
+
+snp_order <- rownames(count_table)[
+  order(
+    -total_counts,
+    -count_table[, "strong"],
+    rownames(count_table)
+  )
+]
+
+# Prepare plotting data
+bar_data <- as.data.frame(
+  count_table,
+  responseName = "n_modules",
+  stringsAsFactors = FALSE
+)
+
+bar_data$SNP <- factor(
+  bar_data$SNP,
+  levels = snp_order
+)
+
+bar_data$significance_group <- factor(
+  bar_data$significance_group,
+  levels = group_levels
+)
+
+# Summary table with cumulative counts
+module_counts <- data.frame(
+  SNP = rownames(count_table),
+  n_BH_lt_1e5 = as.integer(count_table[, "strong"]),
+  n_BH_lt_001 = as.integer(
+    count_table[, "strong"] + count_table[, "moderate"]
+  ),
+  n_BH_lt_005 = as.integer(total_counts),
+  row.names = NULL
+)
+
+module_counts <- module_counts[
+  match(snp_order, module_counts$SNP),
+  ,
+  drop = FALSE
+]
+
+print(module_counts, row.names = FALSE)
+
+# Define colors
+threshold_colors <- c(
+  "strong"   = "#DC267F",
+  "moderate" = "#648FFF",
+  "nominal"  = "#FFB000"
+)
+
+# Stacked bar plot
+p_modules <- ggplot(
+  bar_data,
+  aes(
+    x = SNP,
+    y = n_modules,
+    fill = significance_group
+  )
+) +
+  geom_col(
+    width = 0.8,
+    position = position_stack(reverse = FALSE)
+  ) +
+  scale_fill_manual(
+    values = threshold_colors,
+    breaks = group_levels,
+    labels = expression(
+      italic(p) < 10^{-5},
+      10^{-5} <= italic(p) ~ "<" ~ 0.01,
+      0.01 <= italic(p) ~ "<" ~ 0.05
+    ),
+    name = "BH-adjusted p-value",
+    drop = FALSE
+  ) +
+  guides(
+    fill = guide_legend(
+      nrow = 1,
+      byrow = TRUE
+    )
+  ) +
+  scale_x_discrete(
+    expand = expansion(add = 0.4)
+  ) +
+  scale_y_continuous(
+    breaks = function(limits) {
+      ticks <- pretty(limits, n = 6)
+      ticks[ticks >= 0 & ticks == floor(ticks)]
+    },
+    expand = expansion(mult = c(0, 0.03))
+  ) +
+  labs(
+    x = "SNP",
+    y = "Number of significant modules"
+  ) +
+  theme_classic(base_size = 14) +
+  theme(
+    axis.text.x = element_text(
+      angle = 90,
+      hjust = 1,
+      vjust = 0.5,
+      size = 8,
+      color = "black"
+    ),
+    axis.text.y = element_text(
+      color = "black"
+    ),
+    axis.title.x = element_text(
+      margin = margin(t = 4)
+    ),
+    axis.title.y = element_text(
+      margin = margin(r = 5)
+    ),
+    legend.position = "bottom",
+    legend.title = element_text(size = 10),
+    legend.text = element_text(size = 10),
+    legend.key.width = grid::unit(0.35, "cm"),
+    legend.key.height = grid::unit(0.3, "cm"),
+    legend.spacing.x = grid::unit(0.1, "cm"),
+    legend.box.spacing = grid::unit(0.1, "cm"),
+    legend.margin = margin(0, 0, 0, 0),
+    plot.margin = margin(4, 5, 4, 4)
+  )
+
+print(p_modules)
+```
+### Modules enriched with AD genes
+```{r}
+library(readxl)
+
+AD_genes1 <- read_excel(
+  "/Users/yutong/Downloads/41467_2026_70374_MOESM3_ESM.xlsx",
+  sheet = "SD5"
+)
+
+AD_genes2 <- read_excel(
+  "/Users/yutong/Downloads/41588_2020_776_MOESM3_ESM.xlsx",
+  sheet = 10
+)
+
+AD_gene_names <- unique(c(
+  AD_genes1$ID,
+  AD_genes2$symbol
+))
+
+length(AD_gene_names)
+```
+
+```{r}
+# ============================================================
+# Figure (c): AD-gene enrichment analysis
+# ============================================================
+
+# All Reactome pathways from the original annotation
+React <- pathway_info[
+  pathway_info$PC_Source %in% "reactome",
+  ,
+  drop = FALSE
+]
+
+# Clean gene symbols
+clean_genes <- function(x) {
+  x <- trimws(as.character(x))
+  unique(x[!is.na(x) & nzchar(x)])
+}
+
+# Parse comma-separated gene symbols
+pathway_genes <- lapply(
+  strsplit(
+    as.character(React$pathway_entrez_ids),
+    ",",
+    fixed = TRUE
+  ),
+  clean_genes
+)
+
+# Background: union of all Reactome pathway genes
+background_genes <- unique(
+  unlist(pathway_genes, use.names = FALSE)
+)
+
+ad_genes <- intersect(
+  clean_genes(AD_gene_names),
+  background_genes
+)
+
+N <- length(background_genes)
+K <- length(ad_genes)
+
+if (N == 0L || K == 0L || K == N) {
+  stop("Invalid background or AD gene list.")
+}
+
+cat("Background genes:", N, "\n")
+cat("AD genes in background:", K, "\n")
+
+# One-sided Fisher's exact test for each pathway
+results <- lapply(pathway_genes, function(genes) {
+
+  overlap <- intersect(genes, ad_genes)
+
+  n <- length(genes)
+  a <- length(overlap)
+
+  contingency <- matrix(
+    c(
+      a, n - a,
+      K - a, N - K - n + a
+    ),
+    nrow = 2,
+    byrow = TRUE
+  )
+
+  p_value <- odds_ratio <- NA_real_
+
+  if (n > 0L && n < N) {
+
+    fit <- fisher.test(
+      contingency,
+      alternative = "greater"
+    )
+
+    p_value <- fit$p.value
+    odds_ratio <- unname(fit$estimate)
+
+  } else if (n == N) {
+
+    p_value <- 1
+  }
+
+  data.frame(
+    n_pathway_genes = n,
+    n_AD_overlap = a,
+    expected_AD_overlap = n * K / N,
+    fold_enrichment = if (n > 0L) {
+      (a / n) / (K / N)
+    } else {
+      NA_real_
+    },
+    odds_ratio = odds_ratio,
+    p_value = p_value,
+    overlapping_AD_genes = paste(
+      sort(overlap),
+      collapse = ", "
+    ),
+    stringsAsFactors = FALSE
+  )
+})
+
+# Combine enrichment results
+enrichment_results <- cbind(
+  as.data.frame(React),
+  do.call(rbind, results)
+)
+
+# BH correction for pathway enrichment
+tested <- !is.na(enrichment_results$p_value)
+
+enrichment_results$FDR <- NA_real_
+
+enrichment_results$FDR[tested] <- p.adjust(
+  enrichment_results$p_value[tested],
+  method = "BH"
+)
+
+enrichment_results <- enrichment_results[
+  order(enrichment_results$p_value, na.last = TRUE),
+  ,
+  drop = FALSE
+]
+
+# Original criterion: nominal enrichment p < 0.05
+significant_pathways <- enrichment_results[
+  !is.na(enrichment_results$p_value) &
+    enrichment_results$p_value < 0.05,
+  ,
+  drop = FALSE
+]
+
+cat(
+  "Number of nominally enriched pathways:",
+  nrow(significant_pathways),
+  "\n"
+)
+
+print(significant_pathways$pathway_name)
+```
+
+```{r}
+# ============================================================
+# 1. Prepare AD-enriched pathways
+# ============================================================
+
+# Use all nominally enriched pathways, not just the seven
+# pathways selected for Figure (c).
+
+AD_pathways <- enrichment_results[
+  !is.na(enrichment_results$p_value) &
+    enrichment_results$p_value < 0.05,
+  ,
+  drop = FALSE
+]
+
+AD_pathway_ids <- unique(
+  trimws(as.character(AD_pathways$pathway_id))
+)
+
+cat("Number of AD-enriched pathways:",
+    length(AD_pathway_ids), "\n")
+
+
+# ============================================================
+# 2. Prepare all valid co-eQTL associations
+# ============================================================
+
+tests <- as.data.frame(coeQTL_annotated)
+
+tests$pathway_id <- trimws(as.character(tests$pathway_id))
+tests$SNP <- trimws(as.character(tests$SNP))
+
+# Restrict to pathways with valid enrichment tests
+tested_pathway_ids <- as.character(
+  enrichment_results$pathway_id[
+    !is.na(enrichment_results$p_value)
+  ]
+)
+
+keep <- (
+  tests$Database %in% "PC" &
+    tests$PC_Source %in% "reactome" &
+    tests$pathway_id %in% tested_pathway_ids &
+    !is.na(tests$SNP) &
+    nzchar(tests$SNP) &
+    is.finite(tests$cauchy_p) &
+    tests$cauchy_p >= 0 &
+    tests$cauchy_p <= 1
+)
+
+if ("status" %in% names(tests)) {
+  keep <- keep & tests$status %in% "ok"
+}
+
+tests <- tests[keep, , drop = FALSE]
+
+stopifnot(
+  nrow(tests) > 0L,
+  !anyDuplicated(tests[c("SNP", "pathway_id")])
+)
+
+# Use existing BH-adjusted p-values if available
+if (!"BH_adjusted_p" %in% names(tests)) {
+  tests$BH_adjusted_p <- p.adjust(
+    tests$cauchy_p,
+    method = "BH"
+  )
+}
+
+stopifnot(
+  all(is.finite(tests$BH_adjusted_p)),
+  all(tests$BH_adjusted_p >= 0 & tests$BH_adjusted_p <= 1)
+)
+
+# Annotate each SNP-pathway association
+tests$AD_enriched <- tests$pathway_id %in% AD_pathway_ids
+
+cat("Total SNP-pathway tests:", nrow(tests), "\n")
+cat("Unique SNPs:", length(unique(tests$SNP)), "\n")
+cat("Unique pathways:", length(unique(tests$pathway_id)), "\n")
+cat("AD-enriched pathways represented:",
+    length(unique(tests$pathway_id[tests$AD_enriched])), "\n")
+
+
+# ============================================================
+# 3. Fisher's exact test for enrichment
+# ============================================================
+
+test_enrichment <- function(dat, cutoff) {
+
+  sig <- dat$BH_adjusted_p < cutoff
+  ad <- dat$AD_enriched
+
+  a <- sum(sig & ad)
+  b <- sum(sig & !ad)
+  c <- sum(!sig & ad)
+  d <- sum(!sig & !ad)
+
+  contingency <- matrix(
+    c(a, b, c, d),
+    nrow = 2,
+    byrow = TRUE,
+    dimnames = list(
+      Association = c("Significant", "Nonsignificant"),
+      Pathway = c("AD_enriched", "Other")
+    )
+  )
+
+  # Skip tables with an empty row or column
+  testable <- all(rowSums(contingency) > 0) &&
+    all(colSums(contingency) > 0)
+
+  OR <- p_value <- CI_lower <- CI_upper <- NA_real_
+
+  if (testable) {
+
+    fit <- fisher.test(
+      contingency,
+      alternative = "greater"
+    )
+
+    fit_ci <- fisher.test(
+      contingency,
+      alternative = "two.sided",
+      conf.level = 0.95
+    )
+
+    OR <- unname(fit$estimate)
+    p_value <- fit$p.value
+    CI_lower <- fit_ci$conf.int[1]
+    CI_upper <- fit_ci$conf.int[2]
+  }
+
+  # Calculate observed and expected proportions
+  observed_fraction <- if (sum(sig) > 0) {
+    a / sum(sig)
+  } else {
+    NA_real_
+  }
+
+  background_fraction <- mean(ad)
+
+  fold_enrichment <- if (background_fraction > 0) {
+    observed_fraction / background_fraction
+  } else {
+    NA_real_
+  }
+
+  result <- data.frame(
+    cutoff = cutoff,
+    total_tests = nrow(dat),
+    significant_tests = sum(sig),
+    significant_AD_tests = a,
+    significant_other_tests = b,
+    nonsignificant_AD_tests = c,
+    nonsignificant_other_tests = d,
+    AD_fraction_significant = observed_fraction,
+    AD_fraction_background = background_fraction,
+    expected_AD_tests = sum(sig) * background_fraction,
+    fold_enrichment = fold_enrichment,
+    odds_ratio = OR,
+    CI_lower = CI_lower,
+    CI_upper = CI_upper,
+    p_value = p_value
+  )
+
+  list(
+    summary = result,
+    table = contingency
+  )
+}
+
+
+# ============================================================
+# 4. Evaluate different significance thresholds
+# ============================================================
+
+thresholds <- c(1e-5, 0.001, 0.01, 0.05, 0.10)
+
+fits <- lapply(
+  thresholds,
+  function(x) test_enrichment(tests, x)
+)
+
+coeQTL_enrichment_results <- do.call(
+  rbind,
+  lapply(fits, function(x) x$summary)
+)
+
+# Holm correction across the explored thresholds
+coeQTL_enrichment_results$p_Holm <- p.adjust(
+  coeQTL_enrichment_results$p_value,
+  method = "holm"
+)
+
+# Display compact results
+print(
+  coeQTL_enrichment_results[, c(
+    "cutoff",
+    "total_tests",
+    "significant_tests",
+    "significant_AD_tests",
+    "expected_AD_tests",
+    "fold_enrichment",
+    "odds_ratio",
+    "p_value",
+    "p_Holm"
+  )],
+  row.names = FALSE
+)
+
+
+# ============================================================
+# 5. Display contingency tables
+# ============================================================
+
+for (i in seq_along(thresholds)) {
+
+  cat("\nBH-adjusted p <", thresholds[i], "\n")
+
+  print(fits[[i]]$table)
+}
+```
+
+```{r}
+# ============================================================
+# Select the top seven pathways
+# ============================================================
+
+association_cutoff <- 0.05
+enrichment_cutoff <- 0.05
+
+n_pathways <- 7L
+top_snps_per_pathway <- 2L
+
+bar_color <- "#648FFF"
+
+# Significant coeQTL associations
+assoc <- dat[
+  dat$BH_adjusted_p < association_cutoff,
+  ,
+  drop = FALSE
+]
+
+# Keep enriched pathways with significant associations
+plot_data <- significant_pathways[
+  significant_pathways$pathway_id %in% assoc$pathway_id,
+  ,
+  drop = FALSE
+]
+
+if (nrow(plot_data) == 0L) {
+  stop("No enriched pathways have significant coeQTL associations.")
+}
+
+# Rank by enrichment p-value
+plot_data <- plot_data[
+  order(plot_data$p_value, plot_data$pathway_name),
+  ,
+  drop = FALSE
+]
+
+plot_data <- head(plot_data, n_pathways)
+
+if (any(plot_data$p_value == 0)) {
+  stop("Check enrichment p-values recorded as zero.")
+}
+
+plot_data$neg_log10_p <- -log10(plot_data$p_value)
+
+# Most significant pathway at the top
+pathway_levels <- rev(
+  as.character(plot_data$pathway_id)
+)
+
+plot_data$pathway_axis <- factor(
+  plot_data$pathway_id,
+  levels = pathway_levels
+)
+
+# Format pathway names
+display_names <- trimws(
+  as.character(plot_data$pathway_name)
+)
+
+display_names[
+  display_names == "Interferon gamma signaling"
+] <- "Interferon-\u03b3 signaling"
+
+# Adjust width to control multiline pathway labels
+wrapped_names <- vapply(
+  display_names,
+  function(x) {
+    paste(strwrap(x, width = 35), collapse = "\n")
+  },
+  character(1)
+)
+
+pathway_labels <- setNames(
+  wrapped_names,
+  plot_data$pathway_id
+)
+
+# ============================================================
+# Format SNP p-values in mathematical notation
+# ============================================================
+
+format_p_math <- function(p) {
+
+  if (p == 0) {
+    return("'below numerical precision'")
+  }
+
+  parts <- strsplit(
+    formatC(p, format = "e", digits = 2),
+    "e",
+    fixed = TRUE
+  )[[1]]
+
+  paste0(
+    parts[1],
+    " %*% 10^(",
+    as.integer(parts[2]),
+    ")"
+  )
+}
+
+# Prepare SNP labels
+table_rows <- lapply(plot_data$pathway_id, function(id) {
+
+  hits <- assoc[
+    assoc$pathway_id == id,
+    ,
+    drop = FALSE
+  ]
+
+  # Select the two most significant SNPs
+  hits <- hits[
+    order(hits$BH_adjusted_p, hits$SNP),
+    ,
+    drop = FALSE
+  ]
+
+  hits <- head(hits, top_snps_per_pathway)
+
+  # Match the pathway position in the bar plot
+  center <- match(id, pathway_levels)
+
+  # Vertical distance between SNPs from the same pathway
+  offsets <- if (nrow(hits) == 1L) {
+    0
+  } else {
+    seq(0.20, -0.20, length.out = nrow(hits))
+  }
+
+  data.frame(
+    pathway_id = id,
+    SNP = hits$SNP,
+    BH_adjusted_p = hits$BH_adjusted_p,
+    y_position = center + offsets,
+    label = paste0(
+      "'", hits$SNP, "'~'('*",
+      vapply(
+        hits$BH_adjusted_p,
+        format_p_math,
+        character(1)
+      ),
+      "*')'"
+    ),
+    stringsAsFactors = FALSE
+  )
+})
+
+table_data <- do.call(rbind, table_rows)
+
+# Check selected pathways and SNPs
+print(
+  plot_data[, c(
+    "pathway_name",
+    "p_value",
+    "neg_log10_p"
+  )],
+  row.names = FALSE
+)
+
+print(table_data, row.names = FALSE)
+```
+```{r}
+# ============================================================
+# Horizontal enrichment bar plot
+# ============================================================
+
+p_bar <- ggplot(
+  plot_data,
+  aes(
+    x = neg_log10_p,
+    y = pathway_axis
+  )
+) +
+  geom_col(
+    fill = bar_color,
+    width = 0.65,
+    orientation = "y"
+  ) +
+  geom_vline(
+    xintercept = -log10(enrichment_cutoff),
+    linetype = "dashed",
+    color = "grey45",
+    linewidth = 0.5
+  ) +
+  scale_y_discrete(
+    limits = pathway_levels,
+    labels = pathway_labels,
+    drop = FALSE,
+    expand = expansion(add = 0.6)
+  ) +
+  scale_x_continuous(
+    expand = expansion(mult = c(0, 0.05))
+  ) +
+  labs(
+    x = expression(-log[10]("p-value")),
+    y = NULL
+  ) +
+  theme_classic(base_size = 12) +
+  theme(
+    axis.text.y = element_text(
+      color = "black",
+      size = 10
+    ),
+    axis.text.x = element_text(
+      color = "black",
+      size = 10
+    ),
+    axis.title.x = element_text(
+      size = 11,
+      margin = margin(t = 5)
+    ),
+    axis.ticks.y = element_blank(),
+    plot.margin = margin(4, 6, 4, 4)
+  )
+
+
+# ============================================================
+# Aligned SNP table
+# ============================================================
+
+p_table <- ggplot(table_data) +
+  geom_text(
+    aes(
+      x = 0,
+      y = y_position,
+      label = label
+    ),
+    parse = TRUE,
+    hjust = 0,
+    size = 3.1,
+    color = "grey20"
+  ) +
+  scale_y_continuous(
+    limits = c(0.4, length(pathway_levels) + 0.6),
+    expand = expansion(mult = c(0, 0)),
+    breaks = NULL
+  ) +
+  scale_x_continuous(
+    limits = c(0, 1),
+    breaks = NULL,
+    expand = expansion(mult = c(0, 0))
+  ) +
+  coord_cartesian(clip = "off") +
+  labs(
+    title = "Associated SNPs"
+  ) +
+  theme_void(base_size = 12) +
+  theme(
+    plot.title = element_text(
+      size = 11,
+      face = "bold",
+      hjust = 0
+    ),
+    plot.margin = margin(4, 8, 4, 6)
+  )
+
+
+# ============================================================
+# Combine bar plot and SNP table
+# ============================================================
+
+p_combined <- patchwork::wrap_plots(
+  p_bar,
+  p_table,
+  nrow = 1,
+  widths = c(1.2, 1)
+)
+
+print(p_combined)
 ```
 

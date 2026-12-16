@@ -78,7 +78,7 @@ p<-ggplot(data_summary, aes(x = category, y = mean_value, fill = Method)) +
   scale_fill_manual(values = my_colors)+
   geom_errorbar(aes(ymin = mean_value - 1.96*se, ymax = mean_value + 1.96*se), position = position_dodge(0.75), width = 0.25) +  # Error bars
   geom_hline(yintercept = 0.05, linetype = "dashed", color = "black") +
-  labs(title = "Type I error comparison", y = "Type I error", x = "Expression Rank")+
+  labs(title = "Pairwise type I error comparison", y = "Type I error", x = "Expression Rank")+
   theme_minimal() +
   theme(
     panel.background = element_rect(fill = "white", color = "white"),  # White background
@@ -153,7 +153,7 @@ p<-ggplot(data_summary, aes(x = category, y = mean_value, fill = Method)) +
            width = 0.8) +  # Bars
   scale_fill_manual(values = my_colors)+
   geom_errorbar(aes(ymin = mean_value - 1.96*se, ymax = mean_value + 1.96*se), position = position_dodge(0.75), width = 0.25) +  # Error bars
-  labs(title = "Power comparison", y = "Power", x = "Expression Rank")+
+  labs(title = "Pairwise power comparison", y = "Power", x = "Expression Rank")+
   theme_minimal() +
   theme(
     panel.background = element_rect(fill = "white", color = "white"),  # White background
@@ -343,63 +343,516 @@ summary_table
 ```
 
 # Computational time
-```{r time}
+```{r pairwise time}
 library(dplyr)
 library(ggplot2)
-mu<-c(100, 200, 400, 800, 1600, 3200)
-beta_d<-here("output","simulation","time","beta/")
-null_d<-here("output","simulation","time","null/")
-# Initialize an empty list
-time_data <- list()
+library(here)
 
-for (i in 1:6){
-  beta<-read.table(paste0(beta_d, "ind449_cell85521_mu", mu[i],"_rho0_3_var0_5_gene0_6_cov_0_5_0_5_time.txt"), header = T)
-  null<-read.table(paste0(null_d, "ind449_cell85521_mu", mu[i],"_rho0_var0_5_gene0_cov_0_5_0_5_time.txt"), header = T)
-  beta_li<-read.table(paste0(beta_d, "ind449_cell85521_mu", mu[i],"_rho0_3_var0_5_gene0_6_cov_0_5_0_5_Li.txt"), header = T)
-  null_li<-read.table(paste0(null_d, "ind449_cell85521_mu", mu[i],"_rho0_var0_5_gene0_cov_0_5_0_5_Li.txt"), header = T)
-  beta_mem<-read.table(paste0(beta_d, "ind449_cell85521_mu",mu[i],"_rho0_3_var0_5_gene0_6_cov_0_5_0_5_Mem.txt"), header = T)
-  null_mem<-read.table(paste0(null_d, "ind449_cell85521_mu", mu[i],"_rho0_var0_5_gene0_cov_0_5_0_5_Mem.txt"), header = T)
-   # Combine into one dataframe for this mu
-  df_tmp <- bind_rows(
-    data.frame(Method = "CORE-QTL", mu = mu[i], time = c(beta$time, null$time)),
-    data.frame(Method = "Spearman", mu = mu[i], time = c(beta_li$time, null_li$time)),
-    data.frame(Method = "Memento", mu = mu[i], time = c(beta_mem$time, beta_mem$time))
+mu <- c(100, 200, 400, 800, 1600, 3200)
+
+beta_d <- here("output", "simulation", "time", "beta")
+null_d <- here("output", "simulation", "time", "null")
+
+time_data <- vector("list", length(mu))
+
+for (i in seq_along(mu)) {
+
+  beta_base <- paste0(
+    "ind449_cell85521_mu", mu[i],
+    "_rho0_3_var0_5_gene0_6_cov_0_5_0_5"
   )
 
-  time_data[[i]] <- df_tmp
+  null_base <- paste0(
+    "ind449_cell85521_mu", mu[i],
+    "_rho0_var0_5_gene0_cov_0_5_0_5"
+  )
+
+  beta <- read.table(file.path(beta_d, paste0(beta_base, "_time.txt")),header = TRUE)
+  null <- read.table(file.path(null_d, paste0(null_base, "_time.txt")),header = TRUE)
+
+  beta_li <- read.table(file.path(beta_d, paste0(beta_base, "_Li.txt")),header = TRUE)
+  null_li <- read.table(file.path(null_d, paste0(null_base, "_Li.txt")),header = TRUE)
+
+  beta_mem <- read.table(file.path(beta_d, paste0(beta_base, "_Mem.txt")),header = TRUE)
+  null_mem <- read.table(file.path(null_d, paste0(null_base, "_Mem.txt")),header = TRUE)
+
+  time_data[[i]] <- bind_rows(
+    data.frame(
+      Method = "CORE-QTL",
+      mu = mu[i],
+      time = c(beta$time, null$time)
+    ),
+    data.frame(
+      Method = "Spearman",
+      mu = mu[i],
+      time = c(beta_li$time, null_li$time)
+    ),
+    data.frame(
+      Method = "Memento",
+      mu = mu[i],
+      time = c(beta_mem$time, null_mem$time)
+    )
+  )
 }
-# Combine all datasets
-time_df <- bind_rows(time_data)
-time_df$Method <- factor(
-  time_df$Method,
-  levels = c("CORE-QTL", "Spearman", "Memento")
+
+time_df <- bind_rows(time_data) %>%
+  mutate(
+    Method = factor(
+      Method,
+      levels = c("CORE-QTL", "Spearman", "Memento")
+    ),
+    mu = factor(mu, levels = c(100, 200, 400, 800, 1600, 3200))
+  ) %>%
+  filter(is.finite(time), time >= 0)
+
+my_colors <- c(
+  "CORE-QTL" = "#DC267F",
+  "Spearman" = "#648FFF",
+  "Memento" = "#FFB000"
 )
-# Factor for ordered mu
-time_df$mu <- factor(time_df$mu, levels = mu)
-time_df$time_log<-log1p(time_df$time)
-# Plot
-my_colors <- c("CORE-QTL" = "#DC267F","Spearman" = "#648FFF","Memento" = "#FFB000")
-p <- ggplot(time_df, aes(x = mu, y = time_log, color = Method)) +
+
+# Unequal time intervals displayed with equal distances between ticks.
+time_breaks <- c(0.1, 0.5, 1, 2, 5, 10, 20)
+axis_positions <- seq_along(time_breaks) - 1
+
+# Linear interpolation between ticks, with extrapolation outside the range.
+# Extrapolation preserves observations below 0.1 or above 20 seconds.
+interpolate <- function(x, from, to) {
+  result <- rep(NA_real_, length(x))
+  valid <- is.finite(x)
+
+  interval <- findInterval(x[valid], from, all.inside = TRUE)
+
+  result[valid] <- to[interval] +
+    (x[valid] - from[interval]) *
+    (to[interval + 1L] - to[interval]) /
+    (from[interval + 1L] - from[interval])
+
+  result[is.infinite(x)] <- x[is.infinite(x)]
+  result
+}
+
+runtime_trans <- scales::trans_new(
+  name = "piecewise_runtime",
+  transform = function(x) {
+    interpolate(x, time_breaks, axis_positions)
+  },
+  inverse = function(x) {
+    interpolate(x, axis_positions, time_breaks)
+  },
+  domain = c(0, Inf)
+)
+
+p <- ggplot(
+  time_df,
+  aes(x = mu, y = time, color = Method)
+) +
   geom_boxplot(
     fill = "white",
     outlier.size = 0.5,
-    linewidth = 0.6
+    linewidth = 0.6,
+    position = position_dodge(width = 0.8)
   ) +
-  scale_color_manual(values = my_colors)+
+  scale_color_manual(values = my_colors) +
+  scale_y_continuous(
+    breaks = time_breaks,
+    labels = c("0.1", "0.5", "1", "2", "5", "10", "20"),
+    minor_breaks = NULL,
+    expand = expansion(mult = c(0.04, 0.04))
+  ) +
+  expand_limits(y = range(time_breaks)) +
+  # Transform coordinates AFTER calculating boxplots in seconds.
+  coord_trans(y = runtime_trans) +
   labs(
     x = "Expression Rank",
-    y = "Computation Time, log(1 + seconds)",
+    y = "Pairwise Computation Time (s)",
     color = "Method"
   ) +
   theme_bw(base_size = 14) +
   theme(
     legend.position = "right",
-    panel.grid.minor = element_blank()
-  )+
-  geom_hline(yintercept = log1p(1), 
-           linetype = "dashed") 
+    panel.grid.minor = element_blank(),
+    plot.caption = element_text(size = 10, hjust = 0)
+  )
 
 p
 ```
 
+## Module-based analysis
+```{r module Type I error and Power}
+library(ggplot2)
+library(dplyr)
+library(tidyr)
 
+results_dir <- here("output/simulation/sim_module")
+alpha <- 0.05
+
+my_colors <- c(
+  "CORE-QTL" = "#DC267F",
+  "Spearman" = "#648FFF",
+  "Memento" = "#FFB000"
+)
+
+# Read module-level combined p-values and reshape
+read_results <- function(filename, scenario) {
+  read.csv(
+    file.path(results_dir, filename),
+    check.names = FALSE,
+    na.strings = c("", "NA")
+  ) %>%
+    pivot_longer(
+      cols = everything(),
+      names_to = c("Method", "module_size"),
+      names_pattern = "^(.+)_(\\d+)genes$",
+      values_to = "p_value"
+    ) %>%
+    mutate(
+      scenario = scenario,
+      Method = recode(Method, "memento" = "Memento"),
+      Method = factor(
+        Method,
+        levels = c("CORE-QTL", "Spearman", "Memento")
+      ),
+      module_size = factor(
+        module_size,
+        levels = c("10", "20", "30", "40", "50")
+      )
+    )
+}
+
+all_results <- bind_rows(
+  read_results("cauchy_summary_null.csv", "null"),
+  read_results("cauchy_summary_alt.csv", "alt")
+)
+
+# Validate inputs
+if (anyNA(all_results$Method) || anyNA(all_results$module_size)) {
+  stop("Unexpected column names in the input files.")
+}
+
+if (any(
+  !is.na(all_results$p_value) &
+    (!is.finite(all_results$p_value) |
+       all_results$p_value < 0 |
+       all_results$p_value > 1)
+)) {
+  stop("Invalid p-values in the input files.")
+}
+
+# Rejection rates and 95% Wilson confidence intervals
+z <- qnorm(0.975)
+
+plot_summary <- all_results %>%
+  group_by(scenario, module_size, Method) %>%
+  summarise(
+    n_available = sum(!is.na(p_value)),
+    n_missing = sum(is.na(p_value)),
+    n_rejected = sum(p_value < alpha, na.rm = TRUE),
+
+    estimate = if (n_available > 0) {
+      mean(p_value < alpha, na.rm = TRUE)
+    } else {
+      NA_real_
+    },
+
+    se = if (n_available > 1) {
+      sd(p_value < alpha, na.rm = TRUE) / sqrt(n_available)
+    } else {
+      NA_real_
+    },
+
+    .groups = "drop"
+  ) %>%
+  mutate(
+    lower = estimate - 1.96 * se,
+    upper = estimate + 1.96 * se
+  )
+
+# Check the available replicate counts
+plot_summary %>%
+  select(
+    scenario, module_size, Method,
+    n_available, n_missing, estimate, lower, upper
+  ) %>%
+  print(n = Inf)
+
+
+make_plot <- function(data_summary, title, y_label) {
+  ggplot(
+    data_summary,
+    aes(x = module_size, y = estimate, fill = Method)
+  ) +
+    geom_bar(
+      stat = "identity",
+      position = position_dodge(width = 0.75),
+      width = 0.8
+    ) +
+    scale_fill_manual(values = my_colors) +
+    geom_errorbar(
+      aes(
+        ymin = estimate - 1.96 * se,
+        ymax = estimate + 1.96 * se
+      ),
+      position = position_dodge(width = 0.75),
+      width = 0.25
+    ) +
+    labs(
+      title = title,
+      y = y_label,
+      x = "Number of Genes per Module"
+    ) +
+    theme_minimal() +
+    theme(
+      panel.background = element_rect(
+        fill = "white", color = "white"
+      ),
+      panel.grid = element_blank(),
+      axis.line = element_line(colour = "black"),
+      axis.ticks = element_line(colour = "black"),
+      axis.title = element_text(size = 12),
+      plot.title = element_text(hjust = 0.5)
+    )
+}
+
+# Type I error
+p_typeI <- make_plot(
+  filter(plot_summary, scenario == "null"),
+  title = "Module-level type I error comparison",
+  y_label = "Type I error"
+) +
+  geom_hline(
+    yintercept = alpha,
+    linetype = "dashed",
+    color = "black"
+  )
+
+# Power
+p_power <- make_plot(
+  filter(plot_summary, scenario == "alt"),
+  title = "Module-level power comparison",
+  y_label = "Power"
+)
+
+p_typeI
+p_power
+
+```
+
+```{r power by sparse}
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+
+results_dir <-here("output/simulation/sim_module")
+alpha <- 0.05
+
+sparse_df <- read.csv(
+  file.path(results_dir, "cauchy_summary_sparse.csv"),
+  check.names = FALSE,
+  na.strings = c("", "NA")
+)
+
+# Convert twelve columns into long format
+sparse_long <- sparse_df %>%
+  pivot_longer(
+    cols = everything(),
+    names_to = c("Method", "zero_level"),
+    names_pattern = "^(.+)_zero0_([2468])$",
+    values_to = "p_value"
+  ) %>%
+  mutate(
+    Method = factor(
+      Method,
+      levels = c("CORE-QTL", "Spearman", "Memento")
+    ),
+    proportion_zero = factor(
+      zero_level,
+      levels = c("2", "4", "6", "8"),
+      labels = c("0.2", "0.4", "0.6", "0.8")
+    )
+  )
+
+# Validate column names and p-values
+if (anyNA(sparse_long$Method) ||
+    anyNA(sparse_long$proportion_zero)) {
+  stop("Unexpected column names.")
+}
+
+if (any(
+  !is.na(sparse_long$p_value) &
+    (!is.finite(sparse_long$p_value) |
+       sparse_long$p_value < 0 |
+       sparse_long$p_value > 1)
+)) {
+  stop("Invalid p-values.")
+}
+
+# Power and SE across independent simulation replicates
+data_summary <- sparse_long %>%
+  group_by(proportion_zero, Method) %>%
+  summarise(
+    n_available = sum(!is.na(p_value)),
+    n_missing = sum(is.na(p_value)),
+    mean_value = if (n_available > 0) {
+      mean(p_value < alpha, na.rm = TRUE)
+    } else {
+      NA_real_
+    },
+    se = if (n_available > 1) {
+      sd(p_value < alpha, na.rm = TRUE) / sqrt(n_available)
+    } else {
+      NA_real_
+    },
+    .groups = "drop"
+  )
+
+my_colors <- c(
+  "CORE-QTL" = "#DC267F",
+  "Spearman" = "#648FFF",
+  "Memento" = "#FFB000"
+)
+
+p <- ggplot(
+  data_summary,
+  aes(x = proportion_zero, y = mean_value, fill = Method)
+) +
+  geom_bar(
+    stat = "identity",
+    position = position_dodge(width = 0.75),
+    width = 0.8
+  ) +
+  scale_fill_manual(values = my_colors) +
+  geom_errorbar(
+    aes(
+      ymin = mean_value - 1.96 * se,
+      ymax = mean_value + 1.96 * se
+    ),
+    position = position_dodge(width = 0.75),
+    width = 0.25
+  ) +
+  labs(
+    title = "Module-level power comparison",
+    y = "Power",
+    x = "Sparsity of Genetic Effect"
+  ) +
+  theme_minimal() +
+  theme(
+    panel.background = element_rect(
+      fill = "white", color = "white"
+    ),
+    panel.grid = element_blank(),
+    axis.line = element_line(colour = "black"),
+    axis.ticks = element_line(colour = "black"),
+    axis.title = element_text(size = 12),
+    plot.title = element_text(hjust = 0.5)
+  )
+
+p
+
+```
+
+```{r time scale updated}
+library(tidyverse)
+
+runtime_df <- read.csv(
+  here("output/simulation/time/runtime_summary.csv"),
+  check.names = FALSE
+)
+
+# Convert runtime columns to long format.
+# Null and alternative simulations are pooled within each box.
+time_df <- runtime_df %>%
+  pivot_longer(
+    cols = everything(),
+    names_to = c("Method", "module_size"),
+    names_pattern = "(.+)_(\\d+)genes",
+    values_to = "seconds"
+  ) %>%
+  mutate(
+    Method = recode(Method, "memento" = "Memento"),
+    Method = factor(Method, levels = c("CORE-QTL", "Spearman", "Memento")),
+    module_size = factor(module_size, levels = c(10, 20, 30, 40, 50))
+  ) %>%
+  filter(is.finite(seconds), seconds > 0)
+
+my_colors <- c(
+  "CORE-QTL" = "#DC267F",
+  "Spearman" = "#648FFF",
+  "Memento" = "#FFB000"
+)
+
+# These six ticks will have equal spacing.
+time_breaks <- c(1, 5, 60, 300, 3600, 18000)
+time_labels <- c(
+  "1 s", "5 s", "1 min",
+  "5 min", "1 h", "5 h"
+)
+
+# Piecewise-linear interpolation with linear extrapolation.
+# This also preserves observations below 1 second or above 5 hours.
+interpolate <- function(x, from, to) {
+  result <- rep(NA_real_, length(x))
+  valid <- is.finite(x)
+
+  interval <- findInterval(x[valid], from, all.inside = TRUE)
+
+  result[valid] <- to[interval] +
+    (x[valid] - from[interval]) *
+    (to[interval + 1L] - to[interval]) /
+    (from[interval + 1L] - from[interval])
+
+  result[is.infinite(x)] <- x[is.infinite(x)]
+  result
+}
+
+# Logarithmic interpolation between equally spaced time ticks.
+log_knots <- log10(time_breaks)
+axis_knots <- seq_along(time_breaks) - 1
+
+time_trans <- scales::trans_new(
+  name = "custom_runtime",
+  transform = function(x) {
+    interpolate(log10(x), log_knots, axis_knots)
+  },
+  inverse = function(x) {
+    10^interpolate(x, axis_knots, log_knots)
+  },
+  domain = c(0, Inf)
+)
+
+p <- ggplot(
+  time_df,
+  aes(x = module_size, y = seconds, color = Method)
+) +
+  geom_boxplot(
+    fill = "white",
+    outlier.size = 0.5,
+    linewidth = 0.6,
+    position = position_dodge(width = 0.8),
+    na.rm = TRUE
+  ) +
+  scale_y_continuous(
+    trans = time_trans,
+    breaks = time_breaks,
+    labels = time_labels,
+    minor_breaks = NULL,
+    expand = expansion(mult = c(0.03, 0.04))
+  ) +
+  # Ensure all six ticks appear without excluding observations.
+  expand_limits(y = range(time_breaks)) +
+  scale_color_manual(values = my_colors) +
+  labs(
+    x = "Number of Genes per Module",
+    y = "Module-level Computation Time",
+    color = "Method",
+
+  ) +
+  theme_bw(base_size = 14) +
+  theme(
+    legend.position = "right",
+    panel.grid.minor = element_blank(),
+    plot.caption = element_text(size = 10, hjust = 0)
+  )
+
+p
+```
