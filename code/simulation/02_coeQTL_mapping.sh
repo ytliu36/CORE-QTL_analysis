@@ -15,7 +15,7 @@ conda activate coeQTL_combined
 
 # Set directories
 simulation_dir="/simulation_dir/"
-r_core_script="02_coeQTL_CORE.R"
+r_core_script="02_coeQTL_CORE.R" ## This can also be used for 05_coeQTL_module
 r_spear_script="02_coeQTL_Spear.R"
 py_mem_script="02_coeQTL_Mem.py"
 

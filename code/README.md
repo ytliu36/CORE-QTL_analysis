@@ -17,6 +17,10 @@ This folder provides code for CORE-QTL and comparing method Spearman and Memento
 
 `02_coeQTL` are implementation of CORE-QTL, Spearman and Memento for the simulations
 
+`03_simulation_module` and `04_simulation_module_sparse` are R code and shell code for module-level simulations
+
+`05_coeQTL_module` are implementation of CORE-QTL, Spearman and Memento for the module-level simulations
+
 `simulation_analysis.Rmd` include analysis for simulation output
 
 ## Brief introduction of `real_data` folder
@@ -26,6 +30,8 @@ This folder provides code for CORE-QTL and comparing method Spearman and Memento
 `02_perm` are code for permutation analysis
 
 `03_case_study` are code for case study for co-eQTL mapping with in 5 microglia-specific AD-related gene modules
+
+`04_case_study_reactome` are code for case study for Reactome pathways
 
 `real_data_analysis.Rmd` provide code for gene modules identification and real data output visualization.
 
